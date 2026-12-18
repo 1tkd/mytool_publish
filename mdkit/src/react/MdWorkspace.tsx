@@ -1,0 +1,207 @@
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import type { MdHost, MdSaveBase } from "../host.ts";
+import { normalizeLf } from "../core/text.ts";
+import { clearDraft, draftSaveText, resumeDraft, setDraft, type MdDraft } from "./drafts.ts";
+import { MarkdownView } from "./MarkdownView.tsx";
+import { SourceEditor } from "./SourceEditor.tsx";
+import { RichEditor, type RichEditorHandle } from "./RichEditor.tsx";
+import { ConvertDialog } from "./ConvertDialog.tsx";
+import { convert, type Format } from "../core/formats/index.ts";
+import { copyText } from "./clipboard.ts";
+import "./mdkit.css";
+
+export type MdMode = "view" | "split" | "rich" | "source";
+interface Props {
+  id: string;
+  text: string;
+  base: MdSaveBase | null;
+  host: MdHost;
+  mode: MdMode;
+  onModeChange(mode: MdMode): void;
+  onDirtyChange?(dirty: boolean): void;
+  onReload?(): Promise<{ text: string; base: MdSaveBase }>;
+  onHash(hash: string): boolean;
+  scrollerRef?: RefObject<HTMLDivElement | null>;
+  articleRef?: RefObject<HTMLElement | null>;
+}
+
+export function MdWorkspace(props: Props) {
+  const { id, text, base, host, mode } = props;
+  const initial = () => base ? resumeDraft(id, text, base) : null;
+  const [draft, updateDraft] = useState<MdDraft | null>(initial);
+  const live = useRef(draft);
+  const rich = useRef<RichEditorHandle>(null);
+  const latest = useRef(props);
+  latest.current = props;
+  const [saving, setSaving] = useState(false);
+  const busy = useRef(false);
+  const [message, setMessage] = useState("");
+  const [converting, setConverting] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
+  const localScroll = useRef<HTMLDivElement>(null);
+  const scroller = props.scrollerRef ?? localScroll;
+  const line = useRef(1);
+  const anchors = useRef<{ line: number; element: HTMLElement }[]>([]);
+  const [ratio, setRatio] = useState(50);
+  const split = useRef<HTMLDivElement>(null);
+  const [preview, setPreview] = useState(draft?.text ?? normalizeLf(text));
+  const value = draft?.text ?? normalizeLf(text);
+  const dirty = draft !== null && draft.cleanText !== draft.text;
+  const editable = base !== null && !!host.save;
+
+  const commit = useCallback((next: MdDraft) => {
+    live.current = next;
+    updateDraft(next);
+    if (next.cleanText !== next.text || next.conflict) setDraft(id, next);
+    else clearDraft(id);
+  }, [id]);
+
+  useEffect(() => {
+    if (!base) return;
+    const current = live.current;
+    if (!current) { commit(resumeDraft(id, text, base)); return; }
+    // 自分の保存後の通知なら何もしない。カーソル・スクロール・モードを残すため。
+    if (base.sha256 === current.base.sha256) return;
+    if (current.cleanText !== current.text || current.conflict) {
+      commit({ ...current, conflict: true });
+      setMessage("外で書き換えられました");
+    } else commit({ original: text, text: normalizeLf(text), cleanText: normalizeLf(text), base, origin: "source", noticed: current.noticed, conflict: false });
+  }, [id, text, base, commit]);
+  useEffect(() => { props.onDirtyChange?.(dirty || !!draft?.conflict); }, [dirty, draft?.conflict, props.onDirtyChange]);
+
+  const change = (next: string, origin: MdDraft["origin"]) => {
+    const current = live.current;
+    if (!current || !editable) return;
+    commit({ ...current, text: normalizeLf(next), origin });
+    setDiscarding(false);
+  };
+  const notice = (notice: string) => {
+    const current = live.current;
+    if (!current || current.noticed) return;
+    commit({ ...current, noticed: true });
+    host.notify(notice);
+  };
+
+  const save = async () => {
+    if (busy.current || !latest.current.host.save) return;
+    rich.current?.flush();
+    const snapshot = live.current;
+    if (!snapshot) return;
+    if (snapshot.conflict) { setMessage("ほかで書き換えられています"); return; }
+    if (snapshot.cleanText === snapshot.text) return;
+    busy.current = true;
+    setSaving(true);
+    setMessage("");
+    try {
+      const outgoing = draftSaveText(snapshot);
+      const result = await latest.current.host.save(outgoing, snapshot.base);
+      const current = live.current;
+      if (!current) return;
+      if (result.ok) {
+        const stored = result.base.crlf ? outgoing.replace(/\n/g, "\r\n") : outgoing;
+        // 保存待ちの間に入力した分は残す。成功した本文だけを次の照合元にする。
+        commit({ ...current, original: stored, text: current.text, cleanText: snapshot.text, base: result.base, conflict: false });
+        setMessage("保存しました");
+      } else if (result.reason === "conflict") {
+        commit({ ...current, conflict: true });
+        setMessage("ほかで書き換えられています");
+      } else setMessage(result.reason === "unrepresentable" ? `この符号化（${snapshot.base.encoding}）で表せない文字があります` : result.message);
+    } catch { setMessage("保存できませんでした。本文は下書きに残っています"); }
+    finally { busy.current = false; setSaving(false); }
+  };
+
+  const reload = async () => {
+    if (busy.current) return;
+    try {
+      const loaded = props.onReload ? await props.onReload() : base ? { text, base } : null;
+      if (!loaded) return;
+      clearDraft(id);
+      commit({ original: loaded.text, text: normalizeLf(loaded.text), cleanText: normalizeLf(loaded.text), base: loaded.base, origin: "source", noticed: live.current?.noticed ?? false, conflict: false });
+      setMessage(""); setDiscarding(false);
+    } catch { setMessage("読み直せませんでした。下書きは残っています"); }
+  };
+  const discard = () => {
+    const current = live.current;
+    if (!current) return;
+    commit({ ...current, text: normalizeLf(current.original), cleanText: normalizeLf(current.original), origin: "source", conflict: false });
+    clearDraft(id);
+    setMessage(""); setDiscarding(false);
+  };
+
+  useEffect(() => {
+    if (mode !== "split") return;
+    const timer = window.setTimeout(() => setPreview(value), 150);
+    return () => window.clearTimeout(timer);
+  }, [value, mode]);
+  const syncLine = useCallback((top: number) => {
+    line.current = top;
+    const box = scroller.current;
+    if (!box) return;
+    let closest: HTMLElement | null = null;
+    let distance = Infinity;
+    for (const anchor of anchors.current) {
+      const difference = Math.abs(anchor.line - top);
+      if (difference < distance) { closest = anchor.element; distance = difference; }
+    }
+    if (closest) box.scrollTop += closest.getBoundingClientRect().top - box.getBoundingClientRect().top - 8;
+  }, [scroller]);
+  useEffect(() => {
+    if (mode !== "split") return;
+    anchors.current = Array.from(scroller.current?.querySelectorAll<HTMLElement>("[data-line]") ?? [], (element) => ({ element, line: Number(element.dataset.line) }));
+    syncLine(line.current);
+  }, [preview, mode, syncLine, scroller]);
+
+  const article = (body: string) => <div ref={scroller} tabIndex={-1} className="mdk-preview-scroll">
+    <article ref={props.articleRef} className="md-body mdk-article"><MarkdownView text={body} host={host} onHash={props.onHash} /></article>
+  </div>;
+  const currentText = () => { rich.current?.flush(); return live.current ? draftSaveText(live.current) : normalizeLf(text); };
+  const copyAs = async (format: Format) => {
+    try {
+      const result = convert(currentText(), "markdown", format);
+      await copyText(result.text);
+      host.notify(`コピーしました。警告 ${result.warnings.length} 件${result.warnings.length ? `\n${result.warnings.join("\n")}` : ""}`);
+    } catch { host.notify("変換結果をコピーできませんでした"); }
+  };
+  return <div className="mdk-workspace" onKeyDown={(event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" && !event.nativeEvent.isComposing) {
+      event.preventDefault(); void save();
+    }
+    if (mode !== "view") event.stopPropagation();
+  }}>
+    <div className="mdk-savebar" role="group" aria-label="記法の変換">
+      <button type="button" onClick={() => { currentText(); setConverting(true); }}>変換…</button>
+      <button type="button" onClick={() => void copyAs("redmine")}>Redmine 記法でコピー</button>
+      <button type="button" onClick={() => void copyAs("textile")}>Textile でコピー</button>
+    </div>
+    {converting && <ConvertDialog text={live.current ? draftSaveText(live.current) : value} host={host} onClose={() => setConverting(false)} />}
+    {editable && <div className="mdk-savebar" role="group" aria-label="保存と下書き">
+      <span role="status">{dirty || draft?.conflict ? "●未保存" : "保存済み"}{saving ? "・保存中…" : ""}</span>
+      <button type="button" disabled={!dirty || saving} onClick={() => void save()}>保存</button>
+      <button type="button" disabled={!dirty || saving} onClick={() => setDiscarding(true)}>破棄</button>
+      {message && <span role="status">{message}</span>}
+    </div>}
+    {draft?.conflict && <div className="mdk-message" role="alert">
+      <span>ほかで書き換えられています（外で書き換えられました）。</span>
+      <button type="button" disabled={saving} onClick={() => void reload()}>読み直す（自分の変更を捨てる）</button>
+      <button type="button" onClick={() => {
+        const current = live.current;
+        if (current) void navigator.clipboard?.writeText(draftSaveText(current)).then(() => setMessage("コピーしました"), () => host.notify("本文をコピーできませんでした"));
+      }}>自分の本文をコピー</button>
+    </div>}
+    {discarding && <div className="mdk-message" role="alertdialog" aria-label="変更を破棄">
+      <span>変更を捨てて、読んだ本文へ戻しますか。</span>
+      <button type="button" onClick={discard}>変更を捨てる</button><button type="button" onClick={() => setDiscarding(false)}>戻る</button>
+    </div>}
+    {mode === "view" ? article(value) : mode === "rich" ? <RichEditor ref={rich} value={value} host={host} readOnly={!editable}
+      onChange={(next) => change(next, "rich")} onNotice={notice} onHash={props.onHash} onSave={() => void save()} onSource={() => props.onModeChange("source")}
+      scrollerRef={scroller} articleRef={props.articleRef} />
+      : <div ref={split} className={mode === "split" ? "mdk-split" : "mdk-source-only"} style={{ gridTemplateColumns: mode === "split" ? `${ratio}% 6px minmax(0, 1fr)` : undefined }}>
+        <SourceEditor value={value} readOnly={!editable} onChange={(next) => change(next, "source")} onTopLine={mode === "split" ? syncLine : undefined} onSave={() => void save()} />
+        {mode === "split" && <><div className="mdk-divider" role="separator" aria-label="編集欄の幅" aria-orientation="vertical" aria-valuenow={ratio} tabIndex={0}
+          onKeyDown={(e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); setRatio((n) => Math.max(20, Math.min(80, n + (e.key === "ArrowLeft" ? -5 : 5)))); } }}
+          onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); e.preventDefault(); }}
+          onPointerMove={(e) => { if (!e.currentTarget.hasPointerCapture(e.pointerId) || !split.current) return; const bounds = split.current.getBoundingClientRect(); setRatio(Math.max(20, Math.min(80, (e.clientX - bounds.left) / bounds.width * 100))); }}
+          onPointerUp={(e) => e.currentTarget.releasePointerCapture(e.pointerId)} />{article(preview)}</>}
+      </div>}
+  </div>;
+}

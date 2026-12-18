@@ -1,0 +1,26 @@
+:root { color-scheme: light dark; --background: #fff; --foreground: #1f2328; --border: #d0d7de; --muted: #f4f6f8; --muted-foreground: #59636e; --accent: #e5edf7; --primary: #0969da; --ring: #0969da; font: 14px/1.5 "Segoe UI", "Yu Gothic UI", sans-serif; }
+@media (prefers-color-scheme: dark) { :root { --background: #161b22; --foreground: #e6edf3; --border: #3d444d; --muted: #212830; --muted-foreground: #a7b0bb; --accent: #293b51; --primary: #79c0ff; --ring: #58a6ff; } }
+* { box-sizing: border-box; }
+html, body, #root { margin: 0; height: 100%; overflow: hidden; }
+.mdk-app { height: 100%; display: flex; flex-direction: column; color: var(--foreground); background: var(--background); }
+.mdk-app button, .mdk-app input { font: inherit; color: inherit; }
+.mdk-app button { padding: .25rem .6rem; border: 1px solid var(--border); border-radius: 4px; background: var(--background); cursor: pointer; }
+.mdk-app button:hover:enabled, .mdk-app button[aria-pressed=true] { background: var(--accent); }
+.mdk-app button:disabled { opacity: .45; cursor: default; }
+.mdk-app input { background: var(--background); border: 1px solid var(--border); border-radius: 4px; padding: .3rem; }
+.mdk-app-bar { display: flex; align-items: center; gap: .4rem; padding: .5rem; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.mdk-app-filename { flex: 1; min-width: 7rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-inline: .5rem; }
+.mdk-app-bar [role=group] { display: flex; gap: .2rem; }
+.mdk-app-notice { display: flex; align-items: center; gap: .5rem; padding: .4rem .75rem; background: var(--muted); border-bottom: 1px solid var(--border); white-space: pre-wrap; font-size: .85rem; }
+.mdk-app-notice span { flex: 1; }
+.mdk-app-body { display: grid; flex: 1; min-height: 0; }
+.mdk-app-main { display: flex; min-width: 0; min-height: 0; flex-direction: column; }
+.mdk-app-tree { overflow: auto; background: var(--muted); padding-block: .5rem; }
+.mdk-app-tree p { padding: .75rem; color: var(--muted-foreground); }
+.mdk-app-tree .mdk-tree-entry { width: 100%; text-align: left; border: 0; border-radius: 0; background: transparent; white-space: nowrap; font-size: .9rem; }
+.mdk-tree-entry[aria-current=true] { background: var(--accent); }
+.mdk-app-empty { margin: 4rem auto; max-width: 38rem; padding: 2rem; }
+.mdk-app-dialog { color: var(--foreground); background: var(--background); border: 1px solid var(--border); border-radius: 8px; padding: 1.5rem; max-width: 36rem; }
+.mdk-app-dialog::backdrop { background: #0007; }
+.mdk-app-dialog h2 { margin-top: 0; font-size: 1.1rem; }
+.mdk-app-dialog input { width: 22rem; max-width: 100%; }

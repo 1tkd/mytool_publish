@@ -1,0 +1,18 @@
+const { contextBridge, ipcRenderer } = require('electron');
+// チャンネルや任意の invoke を画面へ公開しない。
+contextBridge.exposeInMainWorld('mdkitNative', {
+  openFileDialog: () => ipcRenderer.invoke('mdkit:open-file'),
+  openFolderDialog: () => ipcRenderer.invoke('mdkit:open-folder'),
+  listDir: (path) => ipcRenderer.invoke('mdkit:list', path),
+  readFile: (path) => ipcRenderer.invoke('mdkit:read', path),
+  writeText: (path, bytes, expectedSha256) => ipcRenderer.invoke('mdkit:write', path, bytes, expectedSha256),
+  createFile: (folder, name, bytes) => ipcRenderer.invoke('mdkit:create', folder, name, bytes),
+  openExternal: (url) => ipcRenderer.invoke('mdkit:external', url),
+  initialFile: () => ipcRenderer.invoke('mdkit:initial'),
+  allowImage: (path) => ipcRenderer.invoke('mdkit:image', path),
+  onOpenFile: (cb) => {
+    const listener = (_event, path) => cb(path);
+    ipcRenderer.on('mdkit:open', listener);
+    return () => ipcRenderer.removeListener('mdkit:open', listener);
+  },
+});

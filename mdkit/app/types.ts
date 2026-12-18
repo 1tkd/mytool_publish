@@ -1,0 +1,27 @@
+import type { MdHost, MdTarget } from "../src/host.ts";
+import type { AppDocument } from "./fileCodec.ts";
+
+export interface TreeEntry { id: string; name: string; kind: "file" | "folder" }
+export interface AppEvents {
+  open(target: MdTarget, hash: string | null): void;
+  notify(text: string, url?: string): void;
+  confirmUtf8(): Promise<boolean>;
+}
+export interface AppHost extends MdHost {
+  readonly native: boolean;
+  readonly fallback: boolean;
+  root: TreeEntry | null;
+  creationFolder: string | null;
+  openFileDialog(): Promise<AppDocument | null>;
+  openFolderDialog(): Promise<boolean>;
+  list(folder: string): Promise<TreeEntry[]>;
+  read(id: string): Promise<AppDocument>;
+  setDocument(doc: AppDocument): void;
+  newDocument(name: string): Promise<AppDocument>;
+  dispose(): void;
+}
+export const documentName = (name: string) => /\.(?:md|markdown|textile)$/i.test(name);
+export const imageName = (name: string) => /\.(?:png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(name);
+export function target(entry: TreeEntry): MdTarget {
+  return entry.kind === "folder" ? { type: "folder", id: entry.id } : { type: "file", id: entry.id, name: entry.name, markdown: documentName(entry.name) };
+}

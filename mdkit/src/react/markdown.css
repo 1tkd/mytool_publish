@@ -1,0 +1,316 @@
+.md-body {
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.md-body > :first-child {
+  margin-top: 0;
+}
+.md-body > :last-child {
+  margin-bottom: 0;
+}
+
+.md-body h1,
+.md-body h2,
+.md-body h3,
+.md-body h4,
+.md-body h5,
+.md-body h6 {
+  margin: 1.5em 0 0.6em;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.md-body h1 {
+  font-size: 1.6em;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid var(--border, #d8dee4);
+}
+.md-body h2 {
+  font-size: 1.32em;
+  padding-bottom: 0.2em;
+  border-bottom: 1px solid var(--border, #d8dee4);
+}
+.md-body h3 {
+  font-size: 1.14em;
+}
+.md-body h4 {
+  font-size: 1em;
+}
+.md-body h5,
+.md-body h6 {
+  font-size: 0.92em;
+  color: var(--muted-foreground, #57606a);
+}
+
+.md-body p,
+.md-body ul,
+.md-body ol,
+.md-body dl,
+.md-body blockquote,
+.md-body pre,
+.md-body details,
+.md-body .mdk-table {
+  margin: 0 0 0.9em;
+}
+
+.md-body ul {
+  list-style: disc;
+  padding-left: 1.6em;
+}
+.md-body ol {
+  list-style: decimal;
+  padding-left: 1.8em;
+}
+.md-body ul ul {
+  list-style: circle;
+}
+.md-body li + li {
+  margin-top: 0.15em;
+}
+.md-body li > ul,
+.md-body li > ol,
+.md-body li > p {
+  margin: 0.15em 0 0;
+}
+.md-body ul.contains-task-list {
+  list-style: none;
+  padding-left: 0.4em;
+}
+.md-body li.task-list-item > input[type="checkbox"] {
+  margin: 0 0.45em 0.15em 0;
+  vertical-align: middle;
+}
+.md-body dt {
+  font-weight: 600;
+}
+.md-body dd {
+  margin-left: 1.5em;
+}
+
+/* リンクは `href` を持たない（行き先は押したときに振り分ける）ので、要素の名前で見た目を付ける。 */
+.md-body a {
+  color: var(--primary, #0969da);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.md-body a:focus-visible {
+  outline: 2px solid var(--ring, #0969da);
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+.md-body .mdk-dead-link {
+  text-decoration: underline dotted;
+  cursor: not-allowed;
+}
+
+.md-body code,
+.md-body kbd,
+.md-body samp,
+.md-body tt {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, "BIZ UDGothic", monospace;
+  font-size: 0.88em;
+}
+.md-body :not(pre) > code {
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: var(--muted, #f1f3f5);
+}
+.md-body pre {
+  overflow-x: auto;
+  padding: 0.75em 1em;
+  border-radius: 6px;
+  background: var(--muted, #f1f3f5);
+  line-height: 1.5;
+}
+.md-body pre code {
+  font-size: 0.86em;
+  white-space: pre;
+}
+.md-body kbd {
+  padding: 0 0.35em;
+  border: 1px solid var(--border, #d8dee4);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--background, #ffffff);
+}
+
+.md-body blockquote {
+  padding: 0 1em;
+  border-left: 3px solid var(--border, #d8dee4);
+  color: var(--muted-foreground, #57606a);
+}
+.md-body hr {
+  margin: 1.5em 0;
+  border: 0;
+  border-top: 1px solid var(--border, #d8dee4);
+}
+.md-body strong,
+.md-body b {
+  font-weight: 600;
+}
+.md-body em,
+.md-body i {
+  font-style: italic;
+}
+.md-body del,
+.md-body s,
+.md-body strike {
+  text-decoration: line-through;
+}
+
+/* 表は横にスクロールできる枠に入れる（狭い欄・スマホで本文ごと横に広がらないように）。 */
+.md-body .mdk-table {
+  overflow-x: auto;
+}
+.md-body table {
+  border-collapse: collapse;
+  font-size: 0.94em;
+}
+/*
+ * 表の中は `anywhere` で折らない（列の最小幅が 1 文字になり、狭い幅で「33 / 3」のように数字まで割れる）。列には最小幅を
+ * 持たせ、入り切らなければ表ごと横にスクロールさせる。
+ */
+.md-body table {
+  overflow-wrap: normal;
+}
+.md-body th,
+.md-body td {
+  min-width: 5em;
+  padding: 0.35em 0.7em;
+  border: 1px solid var(--border, #d8dee4);
+  vertical-align: top;
+}
+.md-body th {
+  background: var(--muted, #f1f3f5);
+  font-weight: 600;
+}
+
+.md-body details {
+  padding: 0.35em 0.8em;
+  border: 1px solid var(--border, #d8dee4);
+  border-radius: 6px;
+}
+.md-body summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.md-body details[open] > summary {
+  margin-bottom: 0.4em;
+}
+
+.md-body img {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  vertical-align: middle;
+}
+.md-body .mdk-img-placeholder {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 0.35em;
+  padding: 0.1em 0.5em;
+  border: 1px dashed var(--border, #d8dee4);
+  border-radius: 4px;
+  color: var(--muted-foreground, #57606a);
+  font-size: 0.85em;
+  line-height: 1.6;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+.md-body .mdk-img-placeholder svg {
+  width: 1em;
+  height: 1em;
+  flex-shrink: 0;
+}
+.md-body button.mdk-img-placeholder {
+  cursor: pointer;
+}
+.md-body button.mdk-img-placeholder:hover {
+  background: var(--accent, #eaeef2);
+}
+.md-body .mdk-img-action {
+  color: var(--primary, #0969da);
+  text-decoration: underline;
+}
+.md-body .mdk-img-wait {
+  display: inline-block;
+  width: 3em;
+  height: 1em;
+  border-radius: 4px;
+  background: var(--muted, #f1f3f5);
+  vertical-align: middle;
+}
+
+/* Mermaid の図（`<img>` に入れた SVG）。押すと大きく出す。 */
+.md-body .mdk-mermaid {
+  margin: 0 0 0.9em;
+}
+.md-body .mdk-mermaid-figure {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0.6em;
+  border: 1px solid var(--border, #d8dee4);
+  border-radius: 6px;
+  background: var(--background, #ffffff);
+  cursor: zoom-in;
+}
+.md-body .mdk-mermaid-figure img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+.md-body .mdk-mermaid-zoom {
+  position: absolute;
+  top: 0.4em;
+  right: 0.4em;
+  width: 1em;
+  height: 1em;
+  color: var(--muted-foreground, #57606a);
+  opacity: 0;
+}
+.md-body .mdk-mermaid-figure:hover .mdk-mermaid-zoom,
+.md-body .mdk-mermaid-figure:focus-visible .mdk-mermaid-zoom {
+  opacity: 1;
+}
+.md-body .mdk-mermaid-note {
+  margin: 0 0 0.3em;
+  color: var(--muted-foreground, #57606a);
+  font-size: 0.85em;
+}
+.md-body .mdk-mermaid-wait {
+  height: 6em;
+  border-radius: 6px;
+  background: var(--muted, #f1f3f5);
+}
+
+.md-body section.footnotes {
+  margin-top: 2em;
+  padding-top: 0.6em;
+  border-top: 1px solid var(--border, #d8dee4);
+  color: var(--muted-foreground, #57606a);
+  font-size: 0.9em;
+}
+/* 脚注の見出し（「脚注」）は読み上げにだけ出す（GitHub と同じ）。 */
+.md-body .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
+/* 殻にリセット CSS が無い場合も読み物の配置を保つ。 */
+.md-body { color: var(--foreground, #1f2328); font-family: system-ui, sans-serif; }
+.md-body button { font: inherit; }
+.md-body .mdk-source { white-space: pre-wrap; overflow-wrap: anywhere; }
+.md-body .mdk-note { font-size: .85em; color: var(--muted-foreground, #57606a); }
+.mdk-zoom { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; background: var(--background, #fff); color: var(--foreground, #1f2328); }
+.mdk-zoom-bar { display: flex; min-height: 2rem; justify-content: flex-end; border-bottom: 1px solid var(--border, #d8dee4); padding: 0 .25rem; }
+.mdk-zoom-close { display: inline-flex; align-items: center; gap: .25rem; padding: .25rem .5rem; border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; font-size: .75rem; }
+.mdk-zoom-close svg { width: 1rem; height: 1rem; }
+.mdk-zoom-scroll { min-height: 0; flex: 1; overflow: auto; padding: .75rem; touch-action: pan-x pan-y; }
+.mdk-zoom-scroll img { display: block; margin: auto; max-width: none; }

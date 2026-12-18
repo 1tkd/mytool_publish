@@ -1,0 +1,16 @@
+{
+  "name": "mdkit-desktop",
+  "private": true,
+  "license": "MIT",
+  "version": "0.1.0",
+  "description": "mdkit の単体版（Electron の殻）。画面は ../dist を読む",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "package": "node package.cjs"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "@electron/packager": "20.3.1"
+  }
+}

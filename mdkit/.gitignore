@@ -1,0 +1,7 @@
+/node_modules/
+/dist/
+/.vite/
+/electron/node_modules/
+/electron/out/
+/electron/app/
+.mdkit-export.json
