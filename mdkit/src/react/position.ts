@@ -54,3 +54,22 @@ export function orderedSpans(box: HTMLElement, elements: Element[], blocks: Bloc
 
 export const readTop = (box: HTMLElement, spans: () => Span[]) => box.scrollTop <= 1 ? 1 : lineAt(spans(), box.scrollTop);
 export const showLine = (box: HTMLElement, spans: () => Span[], line: number) => { box.scrollTop = line <= 1 ? 0 : yOf(spans(), line); };
+
+/** 変更へ移ったとき、画面の上からどのあたりに置くか。前の文脈も見えるように少し下げる。 */
+export const STEP_AT = 0.25;
+/** 前（-1）・次（1）の変更へ移る。続いた変更は 1 つと数える。変更が 1 つも見えていなければ false。 */
+export function stepChange(box: HTMLElement, direction: -1 | 1): boolean {
+  const origin = box.getBoundingClientRect().top - box.scrollTop;
+  const tops: number[] = [];
+  let bottom = -Infinity;
+  for (const element of box.querySelectorAll(".mdk-add, .mdk-del")) {
+    const rect = element.getBoundingClientRect();
+    if (!rect.height) continue;
+    if (rect.top - origin > bottom + 40) tops.push(rect.top - origin);
+    bottom = Math.max(bottom, rect.bottom - origin);
+  }
+  const here = box.scrollTop + box.clientHeight * STEP_AT;
+  const target = direction > 0 ? tops.find((top) => top > here + 4) : tops.filter((top) => top < here - 4).at(-1);
+  if (target !== undefined) box.scrollTop = target - box.clientHeight * STEP_AT;
+  return tops.length > 0;
+}

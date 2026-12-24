@@ -130,7 +130,28 @@
 @container (max-width: 66rem) { .mdk-toolbar[data-context] .mdk-not-in-cell { display: none; } }
 .mdk-menu button:disabled { opacity: .45; cursor: default; }
 .mdk-menu .mdk-menu-more { width: 1rem; height: 1rem; margin-left: auto; flex-shrink: 0; }
-/* 変更の表示。削除は赤、追加は青。変わった文字は濃くする。 */
+/* 変更を重ねて見せる。削除は赤、追加は青。 */
+.mdk-changes { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; flex-shrink: 0; padding: .3rem 1rem; border-bottom: 1px solid var(--border, #d8dee4); font-size: .85rem; }
+.mdk-changes del { color: var(--mdk-remove, #d1242f); text-decoration: none; }
+.mdk-changes ins { color: var(--mdk-add, #0969da); text-decoration: none; }
+.mdk-changes button { padding: .15rem .5rem; border: 1px solid var(--border, #d8dee4); border-radius: 4px; background: var(--background, #fff); cursor: pointer; }
+.mdk-changes-toggle { display: inline-flex; align-items: center; gap: .3rem; cursor: pointer; }
+.mdk-workspace .mdk-del { --c: var(--mdk-remove, #d1242f); }
+.mdk-workspace .mdk-add { --c: var(--mdk-add, #0969da); }
+.mdk-workspace :is(.mdk-add, .mdk-del) { background: color-mix(in srgb, var(--c) 16%, transparent); }
+.mdk-workspace :is(ins, del, span).mdk-add, .mdk-workspace del.mdk-del { border-radius: 2px; background: color-mix(in srgb, var(--c) 26%, transparent); text-decoration: none; }
+.mdk-workspace .mdk-del { text-decoration: line-through color-mix(in srgb, var(--c) 70%, transparent); }
+.mdk-workspace del.mdk-del { text-decoration: line-through color-mix(in srgb, var(--c) 70%, transparent); }
+.md-body div:is(.mdk-add, .mdk-del) { margin: 0 0 .9em; padding: .1em 0; box-shadow: -4px 0 var(--c); }
+.md-body div:is(.mdk-add, .mdk-del) > * { margin-block: .35em; }
+.md-body tr:is(.mdk-add, .mdk-del) { background: none; }
+.md-body tr:is(.mdk-add, .mdk-del) > *, .md-body :is(td, th):is(.mdk-add, .mdk-del) { background: color-mix(in srgb, var(--c) 18%, transparent); }
+.mdk-prose > .mdk-add { box-shadow: -4px 0 var(--c); }
+.mdk-prose .mdk-del { user-select: none; }
+.mdk-source-editor .cm-line.mdk-add, .mdk-source-removed { box-shadow: inset 3px 0 var(--c); }
+.mdk-source-removed { padding: 0 2px 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; text-decoration: none !important; user-select: none; }
+.mdk-source-removed mark, .mdk-source-editor .mdk-word { border-radius: 2px; color: inherit; background: color-mix(in srgb, var(--c) 32%, transparent); }
+/* 差分ファイル（git diff の出力）の表示。変わった文字は濃くする。 */
 .mdk-diff { flex: 1; min-height: 0; overflow: auto; padding: .5rem 0 2rem; outline: none; color: var(--foreground, #1f2328); font-size: var(--mdk-text-size, 1rem); }
 .mdk-diff del, .mdk-diff ins { text-decoration: none; }
 .mdk-diff-empty { padding: 2rem; color: var(--muted-foreground, #57606a); text-align: center; }

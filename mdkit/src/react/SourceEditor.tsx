@@ -5,14 +5,18 @@ import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { defaultHighlightStyle, HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { markdown } from "@codemirror/lang-markdown";
 import { search, searchKeymap } from "@codemirror/search";
+import { STEP_AT } from "./position.ts";
+import { changeStarts, compareWith, sourceChanges } from "./sourceChanges.ts";
 import "./mdkit.css";
 
 /** 位置の数え方は position.ts と同じ。 */
-export interface SourceEditorHandle { top(): number; reveal(line: number): void }
+export interface SourceEditorHandle { top(): number; reveal(line: number): void; /** 前（-1）・次（1）の変更へ */ step(direction: -1 | 1): boolean }
 interface Props {
   value: string;
   onChange(value: string): void;
   readOnly?: boolean;
+  /** これと比べた変更を重ねて見せる。 */
+  before?: string | null;
   onTopLine?(line: number): void;
   onSave?(): void;
   ref?: Ref<SourceEditorHandle>;
@@ -32,7 +36,7 @@ export function SourceEditor(props: Props) {
       state: EditorState.create({
         doc: current.current.value,
         extensions: [
-          markdown(), history(), search(), lineNumbers(), drawSelection(), EditorView.lineWrapping,
+          markdown(), history(), search(), lineNumbers(), sourceChanges, drawSelection(), EditorView.lineWrapping,
           syntaxHighlighting(HighlightStyle.define(defaultHighlightStyle.specs.map((rule) => ({ ...rule, color: rule.color ? "var(--primary, #0969da)" : undefined })))),
           access.current.of(EditorState.readOnly.of(!!current.current.readOnly)),
           keymap.of([{ key: "Mod-s", run: () => { current.current.onSave?.(); return true; } }, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
@@ -69,6 +73,23 @@ export function SourceEditor(props: Props) {
       const at = target.from + Math.floor((line - Math.floor(line)) * target.length);
       view.dispatch({ effects: EditorView.scrollIntoView(at, { y: "start", yMargin: 0 }) });
     },
+    step(direction) {
+      const view = editor.current;
+      if (!view) return false;
+      const starts = changeStarts(view.state);
+      const margin = view.scrollDOM.clientHeight * STEP_AT;
+      const here = view.scrollDOM.scrollTop + margin;
+      // 消した行（行の上に挟んだ物）も含めた、かたまりの上端。
+      const top = (pos: number) => view.lineBlockAt(pos).top + view.documentPadding.top;
+      const target = direction > 0 ? starts.find((pos) => top(pos) > here + 4) : starts.filter((pos) => top(pos) < here - 4).at(-1);
+      if (target !== undefined) {
+        const go = () => { view.scrollDOM.scrollTop = top(target) - margin; };
+        go();
+        // 離れた行の高さは推測なので、近くが描かれて測れてから合わせ直す。scrollIntoView は消した行の下を上端とみなすので使わない。
+        requestAnimationFrame(() => requestAnimationFrame(() => { if (editor.current === view) go(); }));
+      }
+      return starts.length > 0;
+    },
   }), []);
   useEffect(() => {
     const view = editor.current;
@@ -78,6 +99,8 @@ export function SourceEditor(props: Props) {
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: props.value } });
     replacing.current = false;
   }, [props.value]);
+  // 本文を入れ替えた後に比べる（上の effect より後に置く）。
+  useLayoutEffect(() => { editor.current?.dispatch({ effects: compareWith(props.before ?? null) }); }, [props.before]);
   useEffect(() => { editor.current?.dispatch({ effects: access.current.reconfigure(EditorState.readOnly.of(!!props.readOnly)) }); }, [props.readOnly]);
   return <div ref={root} className="mdk-source-editor" onKeyDown={(e) => {
     e.stopPropagation();

@@ -6,12 +6,14 @@ import rehypeSanitize from "rehype-sanitize";
 import rehypeSlug from "rehype-slug";
 import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
+import type { Root } from "hast";
 import { X } from "lucide-react";
 import type { MdHost } from "../host.ts";
 import { destinationOf, followLink } from "./links.ts";
 import { SafeImage } from "./SafeImage.tsx";
 import { rehypeSourceLines } from "./sourceLines.ts";
 import { rehypeComments } from "./comments.ts";
+import { rehypeChanges } from "./viewChanges.ts";
 import { remarkCjkJoin, remarkDropFrontmatter } from "../core/cjk.ts";
 import { MermaidBlock } from "./mermaid.tsx";
 import { sanitizeSchema } from "./schema.ts";
@@ -160,10 +162,19 @@ const TO_HAST: Options["remarkRehypeOptions"] = {
   footnoteBackLabel: (index: number) => `本文の参照 ${index + 1} へ戻る`,
 };
 
+/** 前の本文も、画面に出す物と同じ手順（消毒を含む）で木にする。Markdown は React の状態を持たない関数なので、描かずに呼べる。 */
+function treeOf(text: string): Root {
+  let found: Root = { type: "root", children: [] };
+  Markdown({ children: text, remarkPlugins: REMARK, rehypePlugins: [...REHYPE!, () => (tree: Root) => { found = structuredClone(tree); }], remarkRehypeOptions: TO_HAST });
+  return found;
+}
+
 /** 文字が同じなら描き直さない（構文木を作るのは重い。外の画像の切り替えなどは部品が文脈から読む）。 */
-const RenderedMarkdown = memo(function RenderedMarkdown({ text }: { text: string }) {
+const RenderedMarkdown = memo(function RenderedMarkdown({ text, before }: { text: string; before: string | null }) {
+  const old = useMemo(() => before === null ? null : treeOf(before), [before]);
+  const rehype = useMemo<Options["rehypePlugins"]>(() => old ? [...REHYPE!, [rehypeChanges, old]] : REHYPE, [old]);
   return (
-    <Markdown remarkPlugins={REMARK} rehypePlugins={REHYPE} remarkRehypeOptions={TO_HAST} components={COMPONENTS} urlTransform={urlTransform}>
+    <Markdown remarkPlugins={REMARK} rehypePlugins={rehype} remarkRehypeOptions={TO_HAST} components={COMPONENTS} urlTransform={urlTransform}>
       {text}
     </Markdown>
   );
@@ -186,7 +197,7 @@ class RenderGuard extends Component<{ fallback: (error: string) => ReactNode; ch
 
 
 /** 本文の外への操作は MdHost に渡す。見出しのスクロール枠は呼ぶ側が指定する。 */
-export function MarkdownView({ text, host, onHash }: { text: string; host: MdHost; onHash: (hash: string) => boolean }) {
+export function MarkdownView({ text, before = null, host, onHash }: { text: string; /** これと比べた変更を重ねて見せる。 */ before?: string | null; host: MdHost; onHash: (hash: string) => boolean }) {
   const [external, setExternal] = useState(false);
   const [zoomed, setZoomed] = useState<string | null>(null);
   const closeZoom = useCallback(() => setZoomed(null), []);
@@ -196,8 +207,8 @@ export function MarkdownView({ text, host, onHash }: { text: string; host: MdHos
   const context = useMemo<MdContextValue>(() => ({ host, external, showExternal: () => setExternal(true), follow, zoom: setZoomed }), [host, external, follow]);
   return <MdContext.Provider value={context}>
     {zoomed !== null && <ZoomView url={zoomed} onClose={closeZoom} />}
-    <RenderGuard key={text} fallback={(error) => <><p className="mdk-note">整形できませんでした（{error}）。素のテキストで出します。</p><pre className="mdk-source">{text}</pre></>}>
-      <RenderedMarkdown text={text} />
+    <RenderGuard key={`${before === null}${text}`} fallback={(error) => <><p className="mdk-note">整形できませんでした（{error}）。素のテキストで出します。</p><pre className="mdk-source">{text}</pre></>}>
+      <RenderedMarkdown text={text} before={before} />
     </RenderGuard>
   </MdContext.Provider>;
 }

@@ -22,6 +22,7 @@ html, body, #root { margin: 0; height: 100%; overflow: hidden; }
 .mdk-app-panel { flex-shrink: 0; max-height: 70%; overflow: auto; }
 .mdk-view-panel { padding: .5rem .75rem; font-size: .85rem; }
 .mdk-view-panel h2 { margin: .4rem 0 .25rem; color: var(--muted-foreground); font-size: .8rem; font-weight: 600; }
+.mdk-view-panel .mdk-changes-toggle { margin-block: .35rem; }
 .mdk-choice { display: grid; grid-template-columns: repeat(3, 1fr); gap: .25rem; }
 .mdk-app .mdk-choice button { padding-inline: .2rem; }
 .mdk-app .mdk-choice button[aria-pressed=true] { border-color: var(--ring); font-weight: 600; }

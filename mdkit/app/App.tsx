@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import type { MdTarget } from "../src/host.ts";
-import { MdWorkspace, type MdMode, type MdWorkspaceHandle } from "../src/react/MdWorkspace.tsx";
+import { MdWorkspace, showsChanges, toggleChanges, type MdMode, type MdWorkspaceHandle } from "../src/react/MdWorkspace.tsx";
 import { TextileView } from "../src/react/TextileView.tsx";
 import { draftCount } from "../src/react/drafts.ts";
 import { copyText } from "../src/react/clipboard.ts";
@@ -112,8 +112,6 @@ export function App() {
   const fixed = textile || diff;
   const install = (loaded: AppDocument) => {
     if (host.native) addRecent({ kind: "file", path: loaded.id });
-    // 前の文書の「変更」のまま別の文書を開くと、空の画面になる。
-    setMode((old) => old === "diff" ? "view" : old);
     host.setDocument(loaded); live.current = loaded; setDoc(loaded); setSelected(loaded.id);
   };
   const revealFolder = async (folder: string) => {
@@ -256,6 +254,7 @@ export function App() {
     ] },
     { label: "表示", sections: () => [
       { title: "表示のしかた", showTitle: true, items: modeLabels.map(([value, label]) => ({ label, checked: mode === value, disabled: !doc || fixed, run: () => setMode(value) })) },
+      { title: "変更", items: [{ label: "変更を表示", checked: showsChanges(readPref("changes")), disabled: !doc || fixed, run: toggleChanges }] },
       { title: "コメント", showTitle: true, items: commentLabels.map(([value, label]) => ({ label, checked: commentModeOf(readPref("comments")) === value, run: () => writePref("comments", value) })) },
       { title: "欄", showTitle: true, items: [{ label: "左の欄（フォルダと表示）", checked: sidebar, run: () => writePref("sidebar", sidebar ? "hidden" : "shown") }] },
     ] },

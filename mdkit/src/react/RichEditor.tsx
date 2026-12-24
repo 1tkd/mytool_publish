@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type MouseEvent as ReactMouseEvent, type Ref, type RefObject } from "react";
-import { Editor, defaultValueCtx, rootCtx, editorViewCtx, editorViewOptionsCtx } from "@milkdown/kit/core";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type Ref, type RefObject } from "react";
+import { Editor, defaultValueCtx, parserCtx, rootCtx, editorViewCtx, editorViewOptionsCtx } from "@milkdown/kit/core";
 import type { Ctx } from "@milkdown/kit/ctx";
 import {
   commonmark, turnIntoTextCommand, wrapInHeadingCommand, toggleStrongCommand, toggleEmphasisCommand,
@@ -15,6 +15,7 @@ import { clipboard } from "@milkdown/kit/plugin/clipboard";
 import { callCommand, replaceAll, insert, $prose, type $Command } from "@milkdown/kit/utils";
 import { Plugin, TextSelection } from "@milkdown/kit/prose/state";
 import { isInTable } from "@milkdown/kit/prose/tables";
+import type { Node } from "@milkdown/kit/prose/model";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import {
   Bold, Italic, Strikethrough, Code, List, ListOrdered, ListTodo, Table2, Link,
@@ -32,6 +33,7 @@ import { ContextMenu, type MenuItem, type MenuState } from "./ContextMenu.tsx";
 import { blockLines, orderedSpans, readTop, showLine } from "./position.ts";
 import { commentPositions, richViews } from "./richViews.tsx";
 import { richHeadings } from "./richHeadings.ts";
+import { refreshChanges, richChanges } from "./richChanges.ts";
 import { closeEmptyGap, enterGap, gapAtEvent, handleGapKey, richGaps } from "./richGaps.ts";
 import { ZoomView } from "./MarkdownView.tsx";
 import "./mdkit.css";
@@ -39,6 +41,8 @@ import "./mdkit.css";
 export interface RichEditorHandle { flush(): void; whenReady(run: () => void): void; top(): number | null; reveal(line: number): void }
 interface Props {
   value: string;
+  /** これと比べた変更を重ねて見せる。 */
+  before?: string | null;
   onChange(value: string): void;
   host: MdHost;
   readOnly?: boolean;
@@ -151,6 +155,11 @@ export function RichEditor(props: Props) {
       }).stateUpdated(selection);
     }).use(commonmark).use(gfm).use(taskCheckboxPlugin).use(matterNodes).use(history).use(listener).use(clipboard)
       .use($prose(richHeadings)).use($prose(richGaps)).use($prose(tablePreview)).use($prose(commentLines))
+      .use($prose((ctx) => { let text: string | null = null; let doc: Node | null = null; return richChanges(() => {
+        const next = current.current.before ?? null;
+        if (next !== text) { text = next; doc = next === null ? null : ctx.get(parserCtx)(next); }
+        return doc;
+      }); }))
       .use($prose(() => new Plugin({ view: () => ({ update: () => { if (active) views.refresh(); } }) })));
     const destroy = () => {
       views.dispose();
@@ -189,6 +198,7 @@ export function RichEditor(props: Props) {
     refresh.current();
   }, [props.value, ready]);
   useEffect(() => { refresh.current(); }, [props.host]);
+  useLayoutEffect(() => { editor.current?.action((ctx) => { const view = ctx.get(editorViewCtx); view.dispatch(refreshChanges(view.state)); }); }, [props.before]);
 
   const act = (fn: (ctx: Ctx) => void) => {
     if (!editor.current || props.readOnly) return;

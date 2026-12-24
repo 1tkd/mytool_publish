@@ -65,7 +65,7 @@ export function matches(a: string[], b: string[]): [number, number][] {
 }
 
 const segmenter = new Intl.Segmenter("ja", { granularity: "word" });
-const words = (text: string) => Array.from(segmenter.segment(text), (item) => item.segment);
+export const words = (text: string) => Array.from(segmenter.segment(text), (item) => item.segment);
 
 function partsOf(tokens: string[], kept: Set<number>): DiffPart[] {
   const parts: DiffPart[] = [];
