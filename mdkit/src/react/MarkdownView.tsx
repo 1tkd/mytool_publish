@@ -51,6 +51,9 @@ function MdLink({ node: _node, href, title, children, ...rest }: ComponentProps<
         e.preventDefault();
         follow(href);
       }}
+      // ホイールクリックでも開く。押した時点で止めないと、自動スクロールが始まる。
+      onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
+      onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); follow(href); } }}
       onKeyDown={(e) => {
         // 殻のキー（Enter で選んだ項目を開く）より先に取る。
         if (e.key === "Enter") {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type Ref } from "react";
 import { X } from "lucide-react";
-import { addReply, authorName, formatTalk, isMine, parseTalk, showsSpeaker, speakerLabel, talkText, timeStamp, type Turn } from "../core/comments.ts";
+import { addReply, authorName, formatTalk, isMine, parseTalk, showsSpeaker, speakerLabel, talkText, writeTurn, type Turn } from "../core/comments.ts";
 import type { CommentMode } from "./comments.ts";
 import { prefRanges, stepPref, usePref, useTextPref } from "./prefs.ts";
 
@@ -61,7 +61,7 @@ function Card({ item, me, props, setActive, replies, place }: { item: Item; me: 
     if (text) setTurns(read(text)); else props.onRemove?.(item.mark);
   };
   const write = (index: number, text: string) => {
-    const next = turns.map((turn, i) => i === index ? { ...turn, text, time: turn.name !== null && !turn.time && !turn.text ? timeStamp() : turn.time } : turn);
+    const next = writeTurn(turns, index, text, me);
     setTurns(next); props.onEdit!(item.mark, formatTalk(next));
   };
   const keydown = (event: KeyboardEvent<HTMLElement>) => {

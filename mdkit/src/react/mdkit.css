@@ -129,3 +129,25 @@
 /* 幅が足りないときは、セルに置けない物を引っ込めて表の道具の場所を空ける。折り返すと、表に入るたびに本文が上下にずれる。 */
 @container (max-width: 66rem) { .mdk-toolbar[data-context] .mdk-not-in-cell { display: none; } }
 .mdk-menu button:disabled { opacity: .45; cursor: default; }
+.mdk-menu .mdk-menu-more { width: 1rem; height: 1rem; margin-left: auto; flex-shrink: 0; }
+/* 変更の表示。削除は赤、追加は青。変わった文字は濃くする。 */
+.mdk-diff { flex: 1; min-height: 0; overflow: auto; padding: .5rem 0 2rem; outline: none; color: var(--foreground, #1f2328); font-size: var(--mdk-text-size, 1rem); }
+.mdk-diff del, .mdk-diff ins { text-decoration: none; }
+.mdk-diff-empty { padding: 2rem; color: var(--muted-foreground, #57606a); text-align: center; }
+.mdk-diff-summary { display: flex; gap: 1rem; margin: 0; padding: .25rem 1rem .5rem; font-size: .85em; }
+.mdk-diff-summary del { color: var(--mdk-remove, #d1242f); }
+.mdk-diff-summary ins { color: var(--mdk-add, #0969da); }
+.mdk-diff h2 { margin: .75rem 0 0; padding: .4rem 1rem; background: var(--muted, #f1f3f5); font-size: .9em; }
+.mdk-diff-title { padding: .2rem 1rem; color: var(--muted-foreground, #57606a); font-size: .8em; }
+.mdk-diff-hunk + .mdk-diff-hunk { border-top: 1px dashed var(--border, #d8dee4); }
+.mdk-diff-line { display: grid; grid-template-columns: 3.2em 3.2em 1.4em minmax(0, 1fr) auto; line-height: 1.7; font-family: ui-monospace, Consolas, "BIZ UDGothic", "MS Gothic", monospace; font-size: .9em; }
+.mdk-diff-line > :nth-child(4) { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.7em; }
+.mdk-diff-line small { padding-inline: .5rem; color: var(--muted-foreground, #57606a); }
+.mdk-diff-number { padding-right: .6em; color: var(--muted-foreground, #57606a); font-size: .85em; text-align: right; user-select: none; }
+.mdk-diff-sign { text-align: center; user-select: none; }
+.mdk-diff-del { --c: var(--mdk-remove, #d1242f); }
+.mdk-diff-add { --c: var(--mdk-add, #0969da); }
+.mdk-diff-del, .mdk-diff-add { background: color-mix(in srgb, var(--c) 13%, transparent); box-shadow: inset 3px 0 var(--c); }
+.mdk-diff-line mark { border-radius: 2px; color: inherit; background: color-mix(in srgb, var(--c) 36%, transparent); }
+.mdk-diff .mdk-diff-fold { display: block; width: 100%; margin: .15rem 0; padding: .15rem; border: 0; border-radius: 0; background: var(--muted, #f1f3f5); color: var(--muted-foreground, #57606a); font: inherit; font-size: .8em; cursor: pointer; }
+.mdk-diff .mdk-diff-fold:hover { background: var(--accent, #eaeef2); }

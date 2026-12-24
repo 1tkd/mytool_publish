@@ -17,7 +17,7 @@ import { richHeadings } from "../src/react/richHeadings.ts";
 import { stringLength } from "../src/core/markdown.ts";
 import { breakInCell, handleCellEnter, toggleCodeBlock } from "../src/react/blockCommands.ts";
 import { addComment, editComment, removeComment } from "../src/react/comments.ts";
-import { addReply, authorName, commentHtml, commentText, formatTalk, parseTalk, talkText, timeStamp } from "../src/core/comments.ts";
+import { addReply, authorName, commentHtml, commentText, formatTalk, parseTalk, talkText, timeStamp, writeTurn } from "../src/core/comments.ts";
 import { convert } from "../src/core/formats/index.ts";
 import { parseRecent, withRecent } from "../app/recent.ts";
 import { prefOf } from "../src/react/prefs.ts";
@@ -365,6 +365,12 @@ test("名札の無いメモと、文の続く名札は発言者にせず、返�
   assert.equal(addReply(replied, "山田"), replied);
   replied[1].text = "続き"; assert.equal(formatTalk(replied), "@_[山田]\nただのメモ\n@_[山田]\n続き");
   assert.equal(formatTalk(parseTalk("")), "");
+  // 自分で書いた・書き直した物は、先頭でも名札と時刻をソースに残し、見た目には区切りを出さない
+  const now = new Date(2026, 0, 2, 3, 4);
+  const first = formatTalk(writeTurn(addReply([], "山田"), 0, "最初", "山田", now));
+  assert.equal(first, "@_[山田](2026-01-02 03:04)\n最初"); assert.equal(talkText(first, "山田"), "最初"); assert.equal(talkText(first, "鈴木"), "---- 山田 ----\n最初");
+  assert.equal(formatTalk(writeTurn(parseTalk("ただのメモ"), 0, "直した", "山田", now)), "@_[山田](2026-01-02 03:04)\n直した");
+  assert.equal(formatTalk(writeTurn(parseTalk(first), 0, "直した", "山田")), "@_[山田](2026-01-02 03:04)\n直した");
   assert.equal(authorName(" 山[田](営業)|\n"), "山田営業"); assert.equal(authorName(" "), "me"); assert.equal(authorName(null), "me");
   assert.equal(timeStamp(new Date(2026, 0, 2, 3, 4)), "2026-01-02 03:04");
 });

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from "react";
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers, drawSelection } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
@@ -7,12 +7,15 @@ import { markdown } from "@codemirror/lang-markdown";
 import { search, searchKeymap } from "@codemirror/search";
 import "./mdkit.css";
 
+/** 位置の数え方は position.ts と同じ。 */
+export interface SourceEditorHandle { top(): number; reveal(line: number): void }
 interface Props {
   value: string;
   onChange(value: string): void;
   readOnly?: boolean;
   onTopLine?(line: number): void;
   onSave?(): void;
+  ref?: Ref<SourceEditorHandle>;
 }
 
 export function SourceEditor(props: Props) {
@@ -51,6 +54,22 @@ export function SourceEditor(props: Props) {
     editor.current = view;
     return () => { editor.current = null; view.destroy(); };
   }, []);
+  useImperativeHandle(props.ref, () => ({
+    top() {
+      const view = editor.current;
+      if (!view || view.scrollDOM.scrollTop <= 1) return 1;
+      const block = view.lineBlockAtHeight(view.scrollDOM.scrollTop);
+      return view.state.doc.lineAt(block.from).number + Math.max(0, Math.min(0.999, (view.scrollDOM.scrollTop - block.top) / block.height));
+    },
+    reveal(line) {
+      const view = editor.current;
+      if (!view) return;
+      const target = view.state.doc.line(Math.max(1, Math.min(view.state.doc.lines, Math.floor(line))));
+      // 画面に無い行の高さは推測なので、px ではなく文字の位置で頼む。折り返した長い行は、行の中の割合で近い文字へ。
+      const at = target.from + Math.floor((line - Math.floor(line)) * target.length);
+      view.dispatch({ effects: EditorView.scrollIntoView(at, { y: "start", yMargin: 0 }) });
+    },
+  }), []);
   useEffect(() => {
     const view = editor.current;
     if (!view || props.value === view.state.doc.toString()) return;

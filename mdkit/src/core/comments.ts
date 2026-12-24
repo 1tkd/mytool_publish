@@ -14,7 +14,7 @@ export function commentHtml(text: string): string {
   return `<!-- ${text.trim().replace(/\s*\r?\n\s*/g, "<br>").replace(/--+>/g, "→")} -->`;
 }
 
-/** 発言 1 つ。`name` が null なのは名札の無い普通のメモで、自分の発言として見せるが、書き直しても名札は足さない。 */
+/** 発言 1 つ。`name` が null なのは名札の無い普通のメモで、自分の発言として見せ、書き直すまで名札を足さない。 */
 export interface Turn { name: string | null; time: string; text: string }
 
 /** 名前を決めていない間の名札。だれの端末でも自分の発言として読む。 */
@@ -48,6 +48,12 @@ export function parseTalk(text: string): Turn[] {
 /** 空の発言は書かない。返信の欄を開いただけで、文書に名札だけが残らないように。 */
 export function formatTalk(turns: Turn[]): string {
   return turns.filter((turn) => turn.text.trim()).map(({ name, time, text }) => `${name === null ? "" : `@_[${name}]${time && `(${time})`}\n`}${text.trim()}`).join("\n");
+}
+
+/** 自分の発言を書き換える。後で別の人が開いても誰がいつ書いたか分かるよう、名札の無いメモにも名前と時刻を付ける。 */
+export function writeTurn(turns: Turn[], index: number, text: string, me: string, now = new Date()): Turn[] {
+  return turns.map((turn, at) => at !== index ? turn : turn.name === null || !turn.time && !turn.text
+    ? { name: turn.name ?? me, time: timeStamp(now), text } : { ...turn, text });
 }
 
 /** 続きの自分の発言を足す。会話になるので、名札の無かった先頭にも付ける（いつ書いた物かは分からないので時刻は空）。 */

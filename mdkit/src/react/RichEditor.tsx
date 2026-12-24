@@ -29,13 +29,14 @@ import { addComment, commentLines, commentModeOf, editComment, removeComment, ty
 import { CommentLayer, type CommentLayerHandle } from "./CommentLayer.tsx";
 import { readPref, writePref } from "./prefs.ts";
 import { ContextMenu, type MenuItem, type MenuState } from "./ContextMenu.tsx";
+import { blockLines, orderedSpans, readTop, showLine } from "./position.ts";
 import { commentPositions, richViews } from "./richViews.tsx";
 import { richHeadings } from "./richHeadings.ts";
 import { closeEmptyGap, enterGap, gapAtEvent, handleGapKey, richGaps } from "./richGaps.ts";
 import { ZoomView } from "./MarkdownView.tsx";
 import "./mdkit.css";
 
-export interface RichEditorHandle { flush(): void }
+export interface RichEditorHandle { flush(): void; whenReady(run: () => void): void; top(): number | null; reveal(line: number): void }
 interface Props {
   value: string;
   onChange(value: string): void;
@@ -92,7 +93,20 @@ export function RichEditor(props: Props) {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const refresh = useRef<() => void>(() => {});
   const commentRef = useRef<() => void>(() => {});
-  useImperativeHandle(props.ref, () => ({ flush: () => { editor.current?.action(settle); } }), []);
+  // エディタは非同期にできる。できる前に頼まれた移動は、できてから行う。
+  const waiting = useRef<(() => void) | null>(null);
+  const spans = () => {
+    const view = editor.current!.ctx.get(editorViewCtx);
+    const elements: Element[] = [];
+    view.state.doc.forEach((_node, pos) => { const dom = view.nodeDOM(pos); if (dom instanceof Element) elements.push(dom); });
+    return orderedSpans(scroller.current!, elements, blockLines(emitted.current));
+  };
+  useImperativeHandle(props.ref, () => ({
+    flush: () => { editor.current?.action(settle); },
+    whenReady: (run) => { if (editor.current) run(); else waiting.current = run; },
+    top: () => editor.current && scroller.current ? readTop(scroller.current, spans) : null,
+    reveal: (line) => { if (editor.current && scroller.current) showLine(scroller.current, spans, line); },
+  }), []);
 
   useEffect(() => {
     if (!root.current) return;
@@ -100,15 +114,7 @@ export function RichEditor(props: Props) {
     // StrictMode の作り直し中に、前の非同期 create が次の root を使わないようにする。
     const mount = document.createElement("div");
     root.current.append(mount);
-    const views = richViews(() => current.current.host, (hash) => {
-      const box = scroller.current;
-      if (!root.current || !box) return false;
-      for (const id of [`user-content-${hash}`, `user-content-${hash.toLowerCase()}`, hash]) {
-        const target = root.current.querySelector(`#${CSS.escape(id)}`);
-        if (target) { box.scrollTop += target.getBoundingClientRect().top - box.getBoundingClientRect().top - 8; return true; }
-      }
-      return false;
-    }, setZoom);
+    const views = richViews(() => current.current.host, (hash) => current.current.onHash(hash), setZoom);
     refresh.current = views.refresh;
     const selection = (ctx: Ctx) => {
       if (!active) return;
@@ -161,6 +167,7 @@ export function RichEditor(props: Props) {
       if (startingValue !== current.current.value) instance.action(replaceAll(current.current.value, true));
       instance.action(selection);
       setReady(true);
+      waiting.current?.(); waiting.current = null;
     }).catch(() => { mount.remove(); if (active) setError("直接編集を開けませんでした。ソースで編集できます"); });
     return () => {
       // モード変更直前の入力も下書きへ渡す。遅延中の listener を失わないため。

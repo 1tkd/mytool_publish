@@ -13,7 +13,7 @@ let initial = argumentFile(process.argv);
 const images = new Map();
 let imageGeneration = 0;
 const mime = { '.html': 'text/html;charset=utf-8', '.js': 'text/javascript;charset=utf-8', '.css': 'text/css;charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.bmp': 'image/bmp', '.avif': 'image/avif', '.woff2': 'font/woff2' };
-function argumentFile(argv) { return argv.find((arg) => typeof arg === 'string' && path.isAbsolute(arg) && /\.(?:md|markdown|textile)$/i.test(arg)) ?? null; }
+function argumentFile(argv) { return argv.find((arg) => typeof arg === 'string' && path.isAbsolute(arg) && /\.(?:md|markdown|textile|diff|patch)$/i.test(arg)) ?? null; }
 function response404() { return new Response('', { status: 404 }); }
 function handlers() {
   const on = (name, run) => ipcMain.handle(`mdkit:${name}`, async (event, ...args) => {
@@ -24,7 +24,7 @@ function handlers() {
     try { return await run(...args); }
     catch { throw new Error('操作できませんでした。名前・権限・ファイルの状態を確認してください'); }
   });
-  on('open-file', async () => { const result = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: '文書', extensions: ['md', 'markdown', 'textile'] }] }); return result.canceled ? null : result.filePaths[0]; });
+  on('open-file', async () => { const result = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: '文書', extensions: ['md', 'markdown', 'textile', 'diff', 'patch'] }] }); return result.canceled ? null : result.filePaths[0]; });
   on('open-folder', async () => { const result = await dialog.showOpenDialog(win, { properties: ['openDirectory'] }); return result.canceled ? null : result.filePaths[0]; });
   on('list', async (folder) => (await fs.readdir(files.absolute(folder), { withFileTypes: true })).filter((entry) => entry.isFile() || entry.isDirectory()).map((entry) => ({ name: entry.name, kind: entry.isDirectory() ? 'folder' : 'file' })));
   on('read', files.readFile);

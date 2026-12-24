@@ -1,0 +1,56 @@
+import { parse } from "../core/markdown.ts";
+
+/**
+ * 読んでいる位置を「元の本文の何行目か」（小数つき）で表す。高さは表示・直接編集・ソースで違うので、
+ * px のまま渡すと別の所へ飛ぶ。
+ */
+export interface Block { line: number; lines: number }
+export interface Span extends Block { top: number; bottom: number }
+
+/** 最上位のかたまり（段落・表・リスト…）が占める行。 */
+export function blockLines(text: string): Block[] {
+  return parse(text).children.map((node) => ({ line: node.position!.start.line, lines: node.position!.end.line - node.position!.start.line + 1 }));
+}
+
+/** 折れ線の上の値。かたまりの間のすき間も線にしておかないと、行って戻るたびに位置がずれる。 */
+function along(points: [number, number][], at: number): number {
+  let previous: [number, number] | null = null;
+  for (const point of points) {
+    if (at < point[0]) return previous ? previous[1] + (at - previous[0]) / (point[0] - previous[0]) * (point[1] - previous[1]) : point[1];
+    previous = point;
+  }
+  return previous?.[1] ?? 0;
+}
+const corners = (spans: Span[]) => spans.flatMap((item): [number, number][] => [[item.top, item.line], [item.bottom, item.line + item.lines]]);
+
+export const lineAt = (spans: Span[], y: number): number => spans.length ? along(corners(spans), y) : 1;
+export const yOf = (spans: Span[], line: number): number => along(corners(spans).map(([y, at]) => [at, y]), line);
+
+function spanOf(box: HTMLElement, element: Element, block: Block): Span {
+  const rect = element.getBoundingClientRect();
+  const origin = box.getBoundingClientRect().top - box.scrollTop;
+  return { ...block, top: rect.top - origin, bottom: rect.bottom - origin };
+}
+
+/** `data-line` を持つ画面（表示・並べて・変更）。`blocks` が無ければ、要素 1 つを 1 行とみなす。 */
+export function markedSpans(box: HTMLElement, blocks: Block[] | null): Span[] {
+  const found = new Map<number, Element>();
+  for (const element of box.querySelectorAll<HTMLElement>("[data-line]")) {
+    const line = Number(element.dataset.line);
+    if (!found.has(line)) found.set(line, element);
+  }
+  return (blocks ?? [...found.keys()].map((line) => ({ line, lines: 1 }))).flatMap((block) => {
+    const element = found.get(block.line);
+    return element ? [spanOf(box, element, block)] : [];
+  });
+}
+
+/** 並びの順だけが分かる画面（直接編集）。空の段落などで数が合わないときは、割合で当てる。 */
+export function orderedSpans(box: HTMLElement, elements: Element[], blocks: Block[]): Span[] {
+  if (!blocks.length) return [];
+  const scale = elements.length === blocks.length || elements.length < 2 ? 1 : (blocks.length - 1) / (elements.length - 1);
+  return elements.map((element, index) => spanOf(box, element, blocks[Math.min(blocks.length - 1, Math.round(index * scale))]));
+}
+
+export const readTop = (box: HTMLElement, spans: () => Span[]) => box.scrollTop <= 1 ? 1 : lineAt(spans(), box.scrollTop);
+export const showLine = (box: HTMLElement, spans: () => Span[], line: number) => { box.scrollTop = line <= 1 ? 0 : yOf(spans(), line); };

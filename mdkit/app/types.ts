@@ -22,7 +22,8 @@ export interface AppHost extends MdHost {
   newDocument(name: string): Promise<AppDocument>;
   dispose(): void;
 }
-export const documentName = (name: string) => /\.(?:md|markdown|textile)$/i.test(name);
+export const documentName = (name: string) => /\.(?:md|markdown|textile|diff|patch)$/i.test(name);
+export const diffName = (name: string) => /\.(?:diff|patch)$/i.test(name);
 export const imageName = (name: string) => /\.(?:png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(name);
 export function target(entry: TreeEntry): MdTarget {
   return entry.kind === "folder" ? { type: "folder", id: entry.id } : { type: "file", id: entry.id, name: entry.name, markdown: documentName(entry.name) };

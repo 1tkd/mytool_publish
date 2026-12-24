@@ -17,6 +17,8 @@ function RichImage({ node, host }: { node: ProseNode; host: MdHost }) {
     host={host} external={external} showExternal={() => showExternal(true)} />;
 }
 
+const linkAt = (event: MouseEvent) => event.target instanceof Element ? event.target.closest<HTMLElement>("[data-mdk-href]") : null;
+
 /** node view は表示だけを置き換える。保存される属性とコードの文字は元の node に残す。 */
 export function richViews(getHost: () => MdHost, onHash: (hash: string) => boolean, onZoom: (url: string) => void) {
   const refreshers = new Set<() => void>();
@@ -110,13 +112,24 @@ export function richViews(getHost: () => MdHost, onHash: (hash: string) => boole
       link(mark) {
         const dom = document.createElement("a");
         // href を持たせない。普通のクリックは文字の選択に使う。
-        dom.title = `${destinationOf(mark.attrs.href)}\nCtrl+クリック（Mac は Cmd）で開く`;
+        dom.title = `${destinationOf(mark.attrs.href)}\nホイールクリックか Ctrl+クリック（Mac は Cmd）で開く`;
         dom.dataset.mdkHref = mark.attrs.href;
         return { dom, contentDOM: dom };
       },
     },
+    handleDOMEvents: {
+      // 押した時点で止めないと、ブラウザの自動スクロールが始まる。
+      mousedown(_view, event) { if (event.button !== 1 || !linkAt(event)) return false; event.preventDefault(); return true; },
+      auxclick(_view, event) {
+        const link = event.button === 1 ? linkAt(event) : null;
+        if (!link) return false;
+        event.preventDefault();
+        followLink(link.dataset.mdkHref ?? "", getHost(), onHash);
+        return true;
+      },
+    },
     handleClick(_view: EditorView, _pos: number, event: MouseEvent) {
-      const link = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-mdk-href]") : null;
+      const link = linkAt(event);
       if (!link) return false;
       event.preventDefault();
       if (event.ctrlKey || event.metaKey) followLink(link.dataset.mdkHref ?? "", getHost(), onHash);

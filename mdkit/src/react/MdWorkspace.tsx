@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type CSSProperties, type Ref, type RefObject } from "react";
+import { Component, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ref, type RefObject, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import type { MdHost, MdSaveBase } from "../host.ts";
 import { normalizeLf } from "../core/text.ts";
 import { clearDraft, draftSaveText, resumeDraft, setDraft, type MdDraft } from "./drafts.ts";
 import { MarkdownView } from "./MarkdownView.tsx";
-import { SourceEditor } from "./SourceEditor.tsx";
+import { SourceEditor, type SourceEditorHandle } from "./SourceEditor.tsx";
 import { RichEditor, type RichEditorHandle } from "./RichEditor.tsx";
+import { DiffView } from "./DiffView.tsx";
+import { blockLines, markedSpans, readTop, showLine } from "./position.ts";
 import { ConvertDialog } from "./ConvertDialog.tsx";
+import { diffTexts } from "../core/diff.ts";
 import { convert, type Format } from "../core/formats/index.ts";
 import { copyText } from "./clipboard.ts";
 import { prefRanges, stepPref, usePref, useTextPref, writePref } from "./prefs.ts";
@@ -15,8 +18,22 @@ import { CommentLayer } from "./CommentLayer.tsx";
 import { useZoomInput } from "./zoomInput.ts";
 import "./mdkit.css";
 
-export type MdMode = "view" | "split" | "rich" | "source";
-export interface MdWorkspaceHandle { copyAs(format: Format): void; openConvert(): void }
+export type MdMode = "view" | "split" | "rich" | "source" | "diff";
+export interface MdWorkspaceHandle {
+  copyAs(format: Format): void;
+  openConvert(): void;
+  /** 読んでいる位置（元の本文の行、小数つき）。モードが変わっても同じ所を指す。 */
+  position(): number;
+  reveal(line: number): void;
+  /** 本文が出てから行う。直接編集は少し遅れてできる。 */
+  whenReady(run: () => void): void;
+}
+/** モードを替える直前の画面から位置を読む。関数の部品では、読む前に前の画面が外れてしまう。 */
+class BeforeSwitch extends Component<{ mode: MdMode; take(): void }> {
+  getSnapshotBeforeUpdate(previous: { mode: MdMode; take(): void }) { if (previous.mode !== this.props.mode) previous.take(); return null; }
+  componentDidUpdate() {}
+  render() { return null; }
+}
 interface Props {
   id: string;
   text: string;
@@ -45,6 +62,7 @@ export function MdWorkspace(props: Props) {
   const [draft, updateDraft] = useState<MdDraft | null>(initial);
   const live = useRef(draft);
   const rich = useRef<RichEditorHandle>(null);
+  const sourceEditor = useRef<SourceEditorHandle>(null);
   const latest = useRef(props);
   latest.current = props;
   const [saving, setSaving] = useState(false);
@@ -170,8 +188,34 @@ export function MdWorkspace(props: Props) {
     syncLine(line.current);
   }, [preview, mode, syncLine, scroller]);
 
+  const position = (): number | null => {
+    if (mode === "rich") return rich.current?.top() ?? null;
+    if (mode === "source" || mode === "split") return sourceEditor.current?.top() ?? null;
+    return scroller.current && readTop(scroller.current, () => markedSpans(scroller.current!, mode === "diff" ? null : blockLines(value)));
+  };
+  // モードを替えて着いた位置。動かさずに次のモードへ替えたら、測り直さずこれを渡す（畳んだ「変更」や短い画面では、測ると別の行になる）。
+  const settled = useRef<number | null>(null);
+  const reveal = (to: number) => {
+    settled.current = to;
+    line.current = Math.floor(to);
+    if (mode === "rich") rich.current?.whenReady(() => rich.current?.reveal(to));
+    else if (mode === "source" || mode === "split") sourceEditor.current?.reveal(to);
+    else if (scroller.current) showLine(scroller.current, () => markedSpans(scroller.current!, mode === "diff" ? null : blockLines(value)), to);
+  };
+  const kept = useRef<number | null>(null);
+  useLayoutEffect(() => { if (kept.current !== null) reveal(kept.current); kept.current = null; }, [mode]);
+  const onHash = (hash: string) => {
+    const found = props.onHash(hash);
+    settled.current = null;
+    // 並べては、プレビューだけ飛ぶと次にソースを動かしたとき元の所へ引き戻される。
+    if (found && mode === "split" && scroller.current) sourceEditor.current?.reveal(readTop(scroller.current, () => markedSpans(scroller.current!, blockLines(preview))));
+    return found;
+  };
+  // 保存で実際に書く本文と比べる。直接編集の書式の整え直しも、保存の前に見えるように。
+  const changes = useMemo(() => mode === "diff" ? [diffTexts(normalizeLf(draft?.original ?? text), draft ? draftSaveText(draft) : normalizeLf(text))] : [], [mode, draft, text]);
+
   const article = (body: string) => <div ref={scroller} tabIndex={-1} className="mdk-preview-scroll">
-    <article ref={props.articleRef} className="md-body mdk-article"><MarkdownView text={body} host={host} onHash={props.onHash} /></article>
+    <article ref={props.articleRef} className="md-body mdk-article"><MarkdownView text={body} host={host} onHash={onHash} /></article>
     <CommentLayer mode={comments} />
   </div>;
   const currentText = () => { rich.current?.flush(); return live.current ? draftSaveText(live.current) : normalizeLf(text); };
@@ -183,19 +227,22 @@ export function MdWorkspace(props: Props) {
     } catch { host.notify("変換結果をコピーできませんでした"); }
   };
   const openConvert = () => { currentText(); setConverting(true); };
-  useImperativeHandle(props.ref, () => ({ copyAs: (format) => void copyAs(format), openConvert }));
+  useImperativeHandle(props.ref, () => ({ copyAs: (format) => void copyAs(format), openConvert, position: () => settled.current ?? position() ?? 1, reveal,
+    whenReady: (run) => { if (mode === "rich") rich.current?.whenReady(run); else run(); } }));
   const saveGroup = editable && <div className="mdk-bar-group" role="group" aria-label="保存と下書き">
     {message && <span role="status">{message}</span>}
     <span role="status">{dirty || draft?.conflict ? "●未保存" : "保存済み"}{saving ? "・保存中…" : ""}</span>
     <button type="button" disabled={!dirty || saving} onClick={() => void save()}>保存</button>
     <button type="button" disabled={!dirty || saving} onClick={() => setDiscarding(true)}>破棄</button>
   </div>;
-  return <div ref={root} className="mdk-workspace" style={{ "--mdk-text-size": `${textSize}px`, "--mdk-page-width": mode === "split" ? "100%" : `${pageWidth}%` } as CSSProperties} onKeyDown={(event) => {
+  const moved = (event: SyntheticEvent) => { if (!(event.target instanceof Element && event.target.closest(".mdk-savebar"))) settled.current = null; };
+  return <div ref={root} className="mdk-workspace" onWheelCapture={moved} onPointerDownCapture={moved} onKeyDownCapture={moved} onTouchMoveCapture={moved} style={{ "--mdk-text-size": `${textSize}px`, "--mdk-page-width": mode === "split" ? "100%" : `${pageWidth}%` } as CSSProperties} onKeyDown={(event) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" && !event.nativeEvent.isComposing) {
       event.preventDefault(); void save();
     }
     if (mode !== "view") event.stopPropagation();
   }}>
+    <BeforeSwitch mode={mode} take={() => { kept.current = settled.current ?? position(); }} />
     {props.bar !== undefined ? props.bar && createPortal(saveGroup, props.bar) : <div className="mdk-savebar">
       {saveGroup}
       <div className="mdk-bar-group mdk-bar-end">
@@ -203,7 +250,7 @@ export function MdWorkspace(props: Props) {
         {(mode === "view" || mode === "rich") && <label className="mdk-width" title="本文の横幅。右端で画面いっぱい">横幅
           <input type="range" min={prefRanges.pageWidth.min} max={prefRanges.pageWidth.max} step={prefRanges.pageWidth.step} value={pageWidth} aria-valuetext={`${pageWidth}%`} onChange={(e) => setPageWidth(Number(e.target.value))} />
           <output>{pageWidth}%</output></label>}
-        {mode !== "source" && <div className="mdk-bar-group" role="group" aria-label="コメントの見せ方">コメント
+        {mode !== "source" && mode !== "diff" && <div className="mdk-bar-group" role="group" aria-label="コメントの見せ方">コメント
           <span className="mdk-switch">{commentLabels.map(([value, label, title]) => <button key={value} type="button" title={title} aria-pressed={comments === value} onClick={() => writePref("comments", value)}>{label}</button>)}</span></div>}
         <div className="mdk-bar-group" role="group" aria-label="記法の変換">
           <button type="button" onClick={() => void copyAs("redmine")}>Redmine 記法でコピー</button>
@@ -225,11 +272,11 @@ export function MdWorkspace(props: Props) {
       <span>変更を捨てて、読んだ本文へ戻しますか。</span>
       <button type="button" onClick={discard}>変更を捨てる</button><button type="button" onClick={() => setDiscarding(false)}>戻る</button>
     </div>}
-    {mode === "view" ? article(value) : mode === "rich" ? <RichEditor ref={rich} value={value} host={host} readOnly={!editable}
-      onChange={(next) => change(next, "rich")} onNotice={notice} onHash={props.onHash} onSave={() => void save()} onSource={() => props.onModeChange("source")}
+    {mode === "view" ? article(value) : mode === "diff" ? <DiffView ref={scroller} files={changes} empty="保存していない変更はありません" /> : mode === "rich" ? <RichEditor ref={rich} value={value} host={host} readOnly={!editable}
+      onChange={(next) => change(next, "rich")} onNotice={notice} onHash={onHash} onSave={() => void save()} onSource={() => props.onModeChange("source")}
       scrollerRef={scroller} articleRef={props.articleRef} comments={comments} />
       : <div ref={split} className={mode === "split" ? "mdk-split" : "mdk-source-only"} style={{ gridTemplateColumns: mode === "split" ? `${ratio}% 6px minmax(0, 1fr)` : undefined }}>
-        <SourceEditor value={value} readOnly={!editable} onChange={(next) => change(next, "source")} onTopLine={mode === "split" ? syncLine : undefined} onSave={() => void save()} />
+        <SourceEditor ref={sourceEditor} value={value} readOnly={!editable} onChange={(next) => change(next, "source")} onTopLine={mode === "split" ? syncLine : undefined} onSave={() => void save()} />
         {mode === "split" && <><div className="mdk-divider" role="separator" aria-label="編集欄の幅" aria-orientation="vertical" aria-valuenow={ratio} tabIndex={0}
           onKeyDown={(e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); setRatio((n) => Math.max(20, Math.min(80, n + (e.key === "ArrowLeft" ? -5 : 5)))); } }}
           onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); e.preventDefault(); }}
