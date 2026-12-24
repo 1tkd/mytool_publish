@@ -36,6 +36,12 @@ export function writePref(name: string, value: string): void {
   try { localStorage.setItem(`mdkit.${name}`, value); } catch { /* 覚えられないだけで、開いている間は効く */ }
   for (const run of listeners) run();
 }
+// ほかの窓で変えた好みも、ここの覚えに入れる。入れないと、次に書くとき古い値（最近の一覧など）で上書きする。
+if (typeof window !== "undefined") window.addEventListener("storage", (event) => {
+  if (event.key !== null && !event.key.startsWith("mdkit.")) return;
+  if (event.key === null) cache.clear(); else cache.set(event.key.slice("mdkit.".length), event.newValue);
+  for (const run of listeners) run();
+});
 const subscribe = (run: () => void) => { listeners.add(run); return () => { listeners.delete(run); }; };
 
 export const useTextPref = (name: string): string | null => useSyncExternalStore(subscribe, () => readPref(name), () => null);

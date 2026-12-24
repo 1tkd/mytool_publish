@@ -9,10 +9,11 @@ import { TextSelection } from "@milkdown/kit/prose/state";
 import { CellSelection } from "@milkdown/kit/prose/tables";
 import { $prose } from "@milkdown/kit/utils";
 import { configureRichMarkdown, matterNodes, tableWithRules } from "../src/react/richMarkdown.ts";
-import { cellText, cellsOf, clearCells, insertTable, pasteCells, rowTexts, selectedCells, setCellText, sortRows } from "../src/react/tableCells.ts";
+import { cellStruck, cellText, cellsOf, clearCells, insertTable, pasteCells, rowTexts, selectedCells, setCellText, sortRows } from "../src/react/tableCells.ts";
 import { hiddenHere, richTables, tableInfos } from "../src/react/richTables.ts";
 import { pasteAs, pasteTable } from "../src/react/richPaste.ts";
 import { replaceMatches, richMatches } from "../src/react/richFind.ts";
+import { styleOfKey, stylesOf, toggleStyle } from "../src/react/textStyles.ts";
 import { editTable } from "../src/react/tableCommands.ts";
 import { TableFilters, compareValues, noFilter } from "../src/core/tableFilter.ts";
 import { formatExtension, withRule } from "../src/core/tableExtension.ts";
@@ -123,4 +124,27 @@ run("書式と HTML のタグは値に数えず、選び直しても残す", STY
   f.run(setCellText(f.state, f.cell(5, 0), ""));
   assert.match(f.text(), /\| <!-- @_\[me\]/);
   assert.match(f.text(), /colordef 状況 equals\(fix\) green/);
+});
+
+run("値の全部を取り消したセルだけを見分ける", "| a |\n| - |\n| ~~fix~~ |\n| ~~fi~~x |\n| <del>fix</del> |\n| <s>a</s> ~~b~~ |\n| ~~**fix**~~<!-- @_[me](2026-12-24 10:00)<br>メモ --> |\n|  |\n| <u>fix</u> |\n", (f) => {
+  const table = tableInfos(f.state)[0].node;
+  assert.deepEqual(Array.from({ length: 8 }, (_, row) => cellStruck(table.child(row).child(0))), [false, true, false, true, true, true, false, false]);
+});
+run("選んだ文字の装飾を、見えているとおりに切り替える", "**ab** **c**d `e`\n", (f) => {
+  const pick = (from, to) => f.run(f.state.tr.setSelection(TextSelection.create(f.state.doc, from, to)));
+  const press = (name) => toggleStyle(f.state, name, (tr) => f.run(tr));
+  pick(1, 3); assert.deepEqual(stylesOf(f.state), ["strong"]);
+  pick(1, 5); assert.deepEqual(stylesOf(f.state), ["strong"], "間の空白は数えない");
+  pick(1, 6); assert.deepEqual(stylesOf(f.state), []);
+  press("strong"); assert.deepEqual(stylesOf(f.state), ["strong"], "一部だけなら全部に付く");
+  press("strong"); assert.equal(f.text(), "ab cd `e`\n");
+  press("strike_through"); assert.equal(f.text(), "~~ab cd~~ `e`\n");
+  press("inlineCode"); assert.deepEqual(stylesOf(f.state), ["inlineCode"]);
+  pick(7, 8); assert.deepEqual(stylesOf(f.state), ["inlineCode"]);
+  press("inlineCode"); assert.deepEqual(stylesOf(f.state), []);
+  pick(2, 2); press("emphasis"); assert.ok(stylesOf(f.state).includes("emphasis"), "次に打つ文字");
+});
+test("装飾のキー", () => {
+  const key = (name, extra = {}) => styleOfKey({ key: name, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, isComposing: false, ...extra });
+  assert.deepEqual([key("b"), key("i"), key("e"), key("X", { shiftKey: true }), key("x"), key("b", { shiftKey: true }), key("b", { isComposing: true })], ["strong", "emphasis", "inlineCode", "strike_through", null, null, null]);
 });

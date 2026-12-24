@@ -23,9 +23,11 @@ html, body, #root { margin: 0; height: 100%; overflow: hidden; }
 .mdk-view-panel { padding: .5rem .75rem; font-size: .85rem; }
 .mdk-view-panel h2 { margin: .4rem 0 .25rem; color: var(--muted-foreground); font-size: .8rem; font-weight: 600; }
 .mdk-view-panel .mdk-changes-toggle { margin-block: .35rem; }
-.mdk-choice { display: grid; grid-template-columns: repeat(3, 1fr); gap: .25rem; }
-.mdk-app .mdk-choice button { padding-inline: .2rem; }
-.mdk-app .mdk-choice button[aria-pressed=true] { border-color: var(--ring); font-weight: 600; }
+/* 1 つだけ選ぶ切り替え。溝の中で、選んだ物だけを浮かせる。 */
+.mdk-choice { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 7px; background: color-mix(in srgb, var(--foreground) 9%, var(--muted)); }
+.mdk-app .mdk-choice button { min-width: 0; padding: .2rem .1rem; border: 0; border-radius: 5px; background: transparent; color: var(--muted-foreground); white-space: nowrap; }
+.mdk-app .mdk-choice button:hover:not(:disabled) { color: var(--foreground); }
+.mdk-app .mdk-choice button[aria-pressed=true] { background: var(--background); color: var(--foreground); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / 25%), 0 0 0 1px var(--border); }
 .mdk-view-panel .mdk-setting { grid-template-columns: 1fr auto auto; gap: .1rem .5rem; padding: .5rem 0 0; }
 .mdk-view-panel .mdk-setting input { grid-area: 2 / 1 / auto / -1; min-width: 0; }
 .mdk-app .mdk-view-panel .mdk-setting button { padding: 0 .4rem; font-size: .75rem; }

@@ -6,7 +6,7 @@ import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/
 import { colorLook, colorOf, colorsOf, columnName, fits, followHeaders, formatExtension, isOn, parseExtension, rulesOf, type ColorRule, type ColumnDef, type TableExtension } from "../core/tableExtension.ts";
 import { hiddenRows, isActive, tableKeys, type TableFilters } from "../core/tableFilter.ts";
 import { childrenOf } from "./tableCommands.ts";
-import { restyled, rowTexts, setCellText, type Hidden } from "./tableCells.ts";
+import { cellStruck, restyled, rowTexts, setCellText, type Hidden } from "./tableCells.ts";
 
 /** 表の列の決まり（選択肢・チェックボックス）と絞り込みを、直接編集の画面に出す。文書は、値を選んだときだけ変える。 */
 export interface TableInfo { pos: number; node: Node; key: string; headers: string[]; /** 見出しを除く */ rows: string[][]; extension: TableExtension | null; rules: (ColumnDef | null)[]; colors: ColorRule[][] }
@@ -122,7 +122,10 @@ export function richTables(filters: TableFilters, handlers: TableHandlers): Plug
         let cellPos = rowPos + 1;
         row.forEach((cell, _at, col) => {
           const rule = rules[col], text = value(index ? info.rows[index - 1][col] ?? "" : "");
-          const color = index && !off[index] ? colorOf(info.colors[col], text) : null;
+          // 取り消した値は済んだ物なので、条件の色より優先して薄くする。
+          const struck = !off[index] && cellStruck(cell);
+          if (struck) marks.push(Decoration.node(cellPos, cellPos + cell.nodeSize, { class: "mdk-cell-struck" }));
+          const color = index && !struck && !off[index] ? colorOf(info.colors[col], text) : null;
           if (color) {
             const { className, name, style } = colorLook(color);
             marks.push(Decoration.node(cellPos, cellPos + cell.nodeSize, { class: className, ...(name ? { "data-color": name } : {}), ...(style ? { style: `background-color: ${style.backgroundColor}; color: ${style.color}` } : {}) }));

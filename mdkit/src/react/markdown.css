@@ -486,6 +486,18 @@
 .mdk-cell-color[data-color="purple"] { --mdk-tint: #a259ff; }
 .mdk-cell-color[data-color="gray"] { --mdk-tint: #8b949e; }
 
+/* 値の全部を取り消したセル。使えない欄のように灰色にして、文字も薄くする。 */
+.md-body :is(td, th).mdk-cell-struck {
+  background-color: color-mix(in srgb, #8b949e 24%, transparent);
+  color: var(--muted-foreground, #57606a);
+}
+.md-body .mdk-cell-struck :is(a, code, strong, em, del, s) {
+  color: inherit;
+}
+.md-body .mdk-cell-struck .mdk-check {
+  opacity: 0.55;
+}
+
 /* 検索で見つけた所 */
 .mdk-find {
   background: color-mix(in srgb, #ffd33d 45%, transparent);

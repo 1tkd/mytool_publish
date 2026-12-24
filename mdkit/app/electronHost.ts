@@ -29,6 +29,12 @@ export function electronHost(api: MdkitNative, events: AppEvents): AppHost {
     async openFolder(path) { await api.listDir(path); folderRoot(path); },
     async list(folder): Promise<TreeEntry[]> { return (await api.listDir(folder)).map((entry) => ({ ...entry, id: joinPath(folder, entry.name) })); },
     async read(path) { const loaded = await readDocument(path, basename(path), new Uint8Array(await api.readFile(path))); if (!host.root) folderRoot(parentPath(path)); return loaded; },
+    watch(path, changed) {
+      const stop = api.onFileChanged((file) => { if (file === path) changed(); });
+      void api.watchFile(path).catch(() => {});
+      return () => { stop(); void api.watchFile(null).catch(() => {}); };
+    },
+    openWindow: (path) => api.openWindow(path),
     setDocument(next) { generation++; doc = next; images.clear(); void api.allowImage(null); },
     async resolve(rel) {
       if (!doc) return null;

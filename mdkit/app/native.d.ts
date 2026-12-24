@@ -12,6 +12,10 @@ export interface MdkitNative {
   setTheme(source: "system" | "light" | "dark"): Promise<void>;
   /** 今の編集欄へ貼り付ける。画面にクリップボードの中身を読む許可は渡さない。 */
   paste(): Promise<void>;
+  /** 開いているファイルを見張る。窓ごとに 1 つ。null でやめる。 */
+  watchFile(path: string | null): Promise<void>;
+  onFileChanged(cb: (path: string) => void): () => void;
+  openWindow(path: string | null): Promise<void>;
   initialFile(): Promise<string | null>;
   onOpenFile(cb: (path: string) => void): () => void;
   /** null は文書を替えたときに画像の許可を捨てる。URL は主プロセスが発行する。 */

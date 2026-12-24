@@ -273,3 +273,22 @@
 .mdk-color-sample { padding: .2rem .6rem; border: 1px solid var(--border, #d8dee4); border-radius: 4px; }
 .mdk-color-marks button { padding: .2rem .55rem; border: 1px solid var(--border, #d8dee4); border-radius: 4px; background: var(--background, #fff); color: inherit; font: inherit; cursor: pointer; }
 .mdk-color-marks button:disabled { opacity: .4; cursor: default; }
+
+/* 外での書き換えと合わせる画面 */
+.mdk-merge { width: 96vw; height: 92vh; max-width: none; max-height: none; }
+.mdk-merge .mdk-convert-head { flex-wrap: wrap; }
+.mdk-merge-count { flex: 1; font-size: .85rem; }
+.mdk-merge-columns { display: grid; flex: 1; min-height: 0; grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr); }
+.mdk-merge-columns > section { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.mdk-merge-columns > section + section { border-left: 1px solid var(--border, #d8dee4); }
+.mdk-merge-columns h3 { flex-shrink: 0; margin: 0; padding: .35rem .6rem; font-size: .8rem; font-weight: 600; background: var(--muted, #f1f3f5); border-bottom: 1px solid var(--border, #d8dee4); }
+.mdk-merge .mdk-convert-foot > :first-child { flex: 1; }
+.mdk-merge-mine, .mdk-merge-theirs, .mdk-merge-both { --m: var(--mdk-add, #0969da); }
+.mdk-merge-conflict { --m: var(--mdk-comment, #9a6700); }
+.mdk-merge section:nth-child(2) .mdk-merge-line { background: color-mix(in srgb, var(--m) 10%, transparent); box-shadow: inset 3px 0 var(--m); }
+.mdk-merge section:nth-child(2) .mdk-merge-open { background: color-mix(in srgb, var(--m) 24%, transparent); }
+.mdk-merge-bar { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem; padding: .2rem .5rem; font: .78rem/1.5 system-ui, sans-serif; color: var(--muted-foreground, #57606a); background: color-mix(in srgb, var(--m) 10%, transparent); box-shadow: inset 3px 0 var(--m); user-select: none; }
+.mdk-merge-bar.mdk-merge-open { font-weight: 600; color: var(--foreground, #1f2328); }
+.mdk-merge-bar > span { margin-right: .3rem; }
+.mdk-merge .mdk-merge-bar button { padding: .05rem .5rem; font: inherit; }
+.mdk-merge .mdk-merge-bar button[aria-pressed="true"] { font-weight: 600; background: var(--accent, #eaeef2); border-color: var(--ring, #0969da); }

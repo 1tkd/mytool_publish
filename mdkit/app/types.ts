@@ -18,6 +18,10 @@ export interface AppHost extends MdHost {
   openFolder?(path: string): Promise<void>;
   list(folder: string): Promise<TreeEntry[]>;
   read(id: string): Promise<AppDocument>;
+  /** 開いているファイルが外で書き換えられたら呼ぶ。返した物で止める。 */
+  watch(id: string, changed: () => void): () => void;
+  /** 別のウィンドウを開く。null は何も開いていない窓。 */
+  openWindow?(path: string | null): Promise<void>;
   setDocument(doc: AppDocument): void;
   newDocument(name: string): Promise<AppDocument>;
   dispose(): void;

@@ -2,12 +2,11 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, u
 import { Editor, defaultValueCtx, parserCtx, serializerCtx, rootCtx, editorViewCtx, editorViewOptionsCtx } from "@milkdown/kit/core";
 import type { Ctx } from "@milkdown/kit/ctx";
 import {
-  commonmark, turnIntoTextCommand, wrapInHeadingCommand, toggleStrongCommand, toggleEmphasisCommand,
-  toggleInlineCodeCommand, toggleBulletListCommand, toggleOrderedListCommand, toggleBlockquoteCommand,
+  commonmark, turnIntoTextCommand, wrapInHeadingCommand, toggleBulletListCommand, toggleOrderedListCommand, toggleBlockquoteCommand,
   setLinkCommand, insertImageCommand, insertHrCommand, headingIdGenerator,
 } from "@milkdown/kit/preset/commonmark";
 import {
-  gfm, toggleStrikethroughCommand, toggleTaskListCommand, insertTableCommand, taskCheckboxPlugin,
+  gfm, toggleTaskListCommand, insertTableCommand, taskCheckboxPlugin,
 } from "@milkdown/kit/preset/gfm";
 import { history, undoCommand, redoCommand } from "@milkdown/kit/plugin/history";
 import { listener, listenerCtx, listenerConfigCtx } from "@milkdown/kit/plugin/listener";
@@ -43,6 +42,7 @@ import { richFind, richFinder } from "./richFind.ts";
 import { cellInfo, chooseValue, handleTableKey, hiddenHere, infoAt, richTables, type TableHandlers } from "./richTables.ts";
 import { cellText, cellsOf, clearCells, clipboardOf, headerCells, insertTable, pasteCells, selectedCells, sortRows } from "./tableCells.ts";
 import { copyCells, insertAfterTable, pasteAs, pastedOf, pasteTable, textAs, type Pasted, type PasteMode } from "./richPaste.ts";
+import { styleOfKey, stylesOf, toggleStyle, type StyleName } from "./textStyles.ts";
 import { FilterPanel } from "./FilterPanel.tsx";
 import { ColumnDialog, CopyDialog, PasteDialog, type CopyRange } from "./TableDialogs.tsx";
 import { columnValues, compareValues, type TableFilters } from "../core/tableFilter.ts";
@@ -103,6 +103,8 @@ export function RichEditor(props: Props) {
   const [error, setError] = useState<string | null>(null);
   const [inTable, setInTable] = useState(false);
   const [heading, setHeading] = useState(0);
+  /** 選んだ文字に付いている装飾（空白区切り。同じ値なら描き直さないように文字で持つ） */
+  const [styles, setStyles] = useState("");
   const comments = useRef<CommentLayerHandle>(null);
   const [inComment, setInComment] = useState(false);
   const [form, setForm] = useState<"link" | "image" | null>(null);
@@ -190,6 +192,8 @@ export function RichEditor(props: Props) {
             event.preventDefault(); current.current.onSave(); return true;
           }
           if (event.ctrlKey && event.altKey && !event.isComposing && event.code === "KeyM") { event.preventDefault(); commentRef.current(); return true; }
+          const style = view.editable && styleOfKey(event);
+          if (style) { event.preventDefault(); toggleStyle(view.state, style, (tr) => view.dispatch(tr)); return true; }
           // 表の plugin も Enter と矢印キーを受けるので、それより先に見る。
           if ((event.key === "Delete" || event.key === "Backspace") && !event.isComposing && view.editable && hiddenHere(view.state).includes(true)) {
             // 選んだ範囲に隠れた行があるとき、見えている行だけを空にする。
@@ -214,7 +218,7 @@ export function RichEditor(props: Props) {
         if (next !== text) { text = next; doc = next === null ? null : ctx.get(parserCtx)(next); }
         return doc;
       }); }))
-      .use($prose(() => new Plugin({ view: () => ({ update: () => { if (active) views.refresh(); } }) })));
+      .use($prose(() => new Plugin({ view: (view) => { setStyles(stylesOf(view.state).join(" ")); return { update: (now) => { if (!active) return; views.refresh(); setStyles(stylesOf(now.state).join(" ")); } }; } })));
     const destroy = () => {
       views.dispose();
       // Milkdown は利用者の plugin の ctx を先に外す。DOMObserver と view を同期的に
@@ -231,7 +235,7 @@ export function RichEditor(props: Props) {
       instance.action(selection);
       setReady(true);
       for (const run of waiting.current.splice(0)) run();
-    }).catch(() => { mount.remove(); if (active) setError("直接編集を開けませんでした。ソースで編集できます"); });
+    }).catch(() => { mount.remove(); if (active) setError("編集の画面を開けませんでした。ソースで編集できます"); });
     return () => {
       // モード変更直前の入力も下書きへ渡す。遅延中の listener を失わないため。
       if (editor.current === instance) instance.action(settle);
@@ -259,6 +263,9 @@ export function RichEditor(props: Props) {
     editor.current.action((ctx) => { fn(ctx); ctx.get(editorViewCtx).focus(); ctx.get(listenerCtx).flush(); });
   };
   const command = <T,>(cmd: $Command<T>, payload?: T) => act(callCommand(cmd.key, payload));
+  const applyStyle = (name: Exclude<StyleName, "link">) => act((ctx) => { const view = ctx.get(editorViewCtx); toggleStyle(view.state, name, (tr) => view.dispatch(tr)); });
+  const hasStyle = (name: StyleName) => styles.split(" ").includes(name);
+  const styled = (title: string, Icon: typeof Bold, name: Exclude<StyleName, "link">) => button(title, Icon, () => applyStyle(name), false, undefined, hasStyle(name));
   const table = (kind: TableEdit) => act((ctx) => { const view = ctx.get(editorViewCtx); const tr = editTable(view.state, kind); if (tr) view.dispatch(tr); });
   // 見本は focus も履歴も動かさない。
   const preview = (kind: TableEdit | null) => {
@@ -376,10 +383,10 @@ export function RichEditor(props: Props) {
       ...(spot.row === 0 ? [{ label: "この列で絞り込む・並べ替える…", icon: ListFilter, run: () => { const dom = view.nodeDOM(spot.cell); if (dom instanceof Element) handlers.current.onFilter(dom, spot.table.pos, spot.col); } }] : []),
     ];
     const decorate: MenuItem[] = !chosen || inCode || !editable ? [] : [
-      { label: "太字", icon: Bold, hint: "Ctrl+B", run: () => command(toggleStrongCommand) },
-      { label: "斜体", icon: Italic, hint: "Ctrl+I", run: () => command(toggleEmphasisCommand) },
-      { label: "打ち消し", icon: Strikethrough, run: () => command(toggleStrikethroughCommand) },
-      { label: "行内コード", icon: Code, run: () => command(toggleInlineCodeCommand) },
+      { label: "太字", icon: Bold, hint: "Ctrl+B", checked: hasStyle("strong"), run: () => applyStyle("strong") },
+      { label: "斜体", icon: Italic, hint: "Ctrl+I", checked: hasStyle("emphasis"), run: () => applyStyle("emphasis") },
+      { label: "取り消し線", icon: Strikethrough, hint: "Ctrl+Shift+X", checked: hasStyle("strike_through"), run: () => applyStyle("strike_through") },
+      { label: "行内コード", icon: Code, hint: "Ctrl+E", checked: hasStyle("inlineCode"), run: () => applyStyle("inlineCode") },
       ...(cell ? [] : [{ label: "コードブロック", icon: SquareCode, run: code }]),
       { label: "リンクにする…", icon: Link, run: () => openForm("link") },
     ];
@@ -456,11 +463,11 @@ export function RichEditor(props: Props) {
         if (level) command(wrapInHeadingCommand, level); else command(turnIntoTextCommand);
       }}><option value={0}>本文</option>{[1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>見出し {n}</option>)}<option value={CODE} disabled={inTable}>コードブロック</option></select>
       <div className="mdk-tools" role="group" aria-label="文字の装飾">
-        {button("太字（Ctrl+B）", Bold, () => command(toggleStrongCommand))}
-        {button("斜体（Ctrl+I）", Italic, () => command(toggleEmphasisCommand))}
-        {button("打ち消し", Strikethrough, () => command(toggleStrikethroughCommand))}
-        {button("リンク", Link, () => { setForm(form === "link" ? null : "link"); setUrl(""); })}
-        {button("行内コード", Code, () => command(toggleInlineCodeCommand))}
+        {styled("太字（Ctrl+B）", Bold, "strong")}
+        {styled("斜体（Ctrl+I）", Italic, "emphasis")}
+        {styled("取り消し線（Ctrl+Shift+X）", Strikethrough, "strike_through")}
+        {button("リンク", Link, () => { setForm(form === "link" ? null : "link"); setUrl(""); }, false, undefined, hasStyle("link"))}
+        {styled("行内コード（Ctrl+E）", Code, "inlineCode")}
         {button(heading === CODE ? "コードブロックを解除（ただの文字にする）" : "コードブロック", SquareCode, code, inTable, undefined, heading === CODE)}
       </div>
       <div className="mdk-tools mdk-not-in-cell" role="group" aria-label="段落">

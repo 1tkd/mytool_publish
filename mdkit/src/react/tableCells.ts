@@ -15,6 +15,20 @@ export function cellText(cell: Node): string {
   }
   return text;
 }
+/** 値の全部に取り消し線が付いているか（`~~` と `<del>` `<s>`）。会話のコメントは値に数えない。 */
+export function cellStruck(cell: Node): boolean {
+  let open = 0, seen = false, all = true;
+  cell.descendants((node) => {
+    if (node.type.name === "html") {
+      const tag = /^<(\/?)(?:del|s|strike)\b[^>]*>$/i.exec(node.attrs.value);
+      if (tag) open = Math.max(0, open + (tag[1] ? -1 : 1));
+    } else if (node.isText ? node.text!.trim() : node.type.name === "image") {
+      seen = true;
+      if (!open && !node.marks.some((mark) => mark.type.name === "strike_through")) all = false;
+    }
+  });
+  return seen && all;
+}
 export const rowTexts = (table: Node): string[][] => childrenOf(table).map((row) => childrenOf(row).map(cellText));
 
 /** 文字をセルの中身にする。`null` は「変えない」。 */

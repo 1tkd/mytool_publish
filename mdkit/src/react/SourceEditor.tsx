@@ -101,7 +101,13 @@ export function SourceEditor(props: Props) {
     if (!view || props.value === view.state.doc.toString()) return;
     // 自分の入力では dispatch しない。IME の変換と履歴を途切れさせないため。
     replacing.current = true;
-    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: props.value } });
+    // 変わった所だけを入れ替える。全部を入れ替えると、カーソルと見ている位置を失う。
+    const old = view.state.doc.toString(), next = props.value;
+    let head = 0, tail = 0;
+    const most = Math.min(old.length, next.length);
+    while (head < most && old[head] === next[head]) head++;
+    while (tail < most - head && old[old.length - 1 - tail] === next[next.length - 1 - tail]) tail++;
+    view.dispatch({ changes: { from: head, to: old.length - tail, insert: next.slice(head, next.length - tail) } });
     replacing.current = false;
   }, [props.value]);
   // 本文を入れ替えた後に比べる（上の effect より後に置く）。

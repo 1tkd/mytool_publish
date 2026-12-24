@@ -9,7 +9,7 @@ export function DiffFile({ text, scrollerRef, ref }: { text: string; scrollerRef
   const files = useMemo(() => parseUnifiedDiff(text), [text]);
   const [textSize] = usePref("textSize");
   useImperativeHandle(ref, () => ({
-    copyAs() {}, openConvert() {}, openFind() {}, save() {}, whenReady: (run) => run(),
+    copyAs() {}, openConvert() {}, openFind() {}, save() {}, switchTo() {}, whenReady: (run) => run(),
     // 1 つの差分に何本ものファイルが並び、行番号では位置が決まらない。見え方も 1 つなので、高さのまま覚える。
     position: () => scrollerRef.current?.scrollTop ?? 0,
     reveal: (top) => { if (scrollerRef.current) scrollerRef.current.scrollTop = top; },

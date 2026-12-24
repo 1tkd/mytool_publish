@@ -13,6 +13,13 @@ contextBridge.exposeInMainWorld('mdkitNative', {
   paste: () => ipcRenderer.invoke('mdkit:paste'),
   initialFile: () => ipcRenderer.invoke('mdkit:initial'),
   allowImage: (path) => ipcRenderer.invoke('mdkit:image', path),
+  watchFile: (path) => ipcRenderer.invoke('mdkit:watch', path),
+  onFileChanged: (cb) => {
+    const listener = (_event, path) => cb(path);
+    ipcRenderer.on('mdkit:changed', listener);
+    return () => ipcRenderer.removeListener('mdkit:changed', listener);
+  },
+  openWindow: (path) => ipcRenderer.invoke('mdkit:open-window', path),
   onOpenFile: (cb) => {
     const listener = (_event, path) => cb(path);
     ipcRenderer.on('mdkit:open', listener);

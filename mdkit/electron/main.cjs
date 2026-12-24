@@ -1,5 +1,6 @@
-const { app, BrowserWindow, Menu, protocol, ipcMain, dialog, shell, session, nativeTheme } = require('electron');
+const { app, BrowserWindow, Menu, screen, protocol, ipcMain, dialog, shell, session, nativeTheme } = require('electron');
 const fs = require('node:fs/promises');
+const { watchFile, unwatchFile } = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const files = require('./files.cjs');
@@ -8,49 +9,75 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'mdkit', privileges: { standard: true, secure: true, supportFetchAPI: true } },
   { scheme: 'mdkit-file', privileges: { standard: true, secure: true } },
 ]);
-let win;
-let initial = argumentFile(process.argv);
+/** 開いている窓。最後に使った物が末尾。initial は、画面ができたら開くファイル。 */
+const windows = [];
 const images = new Map();
-let imageGeneration = 0;
 const mime = { '.html': 'text/html;charset=utf-8', '.js': 'text/javascript;charset=utf-8', '.css': 'text/css;charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.bmp': 'image/bmp', '.avif': 'image/avif', '.woff2': 'font/woff2' };
 function argumentFile(argv) { return argv.find((arg) => typeof arg === 'string' && path.isAbsolute(arg) && /\.(?:md|markdown|textile|diff|patch)$/i.test(arg)) ?? null; }
 function response404() { return new Response('', { status: 404 }); }
 function handlers() {
   const on = (name, run) => ipcMain.handle(`mdkit:${name}`, async (event, ...args) => {
     const source = new URL(event.senderFrame?.url ?? 'about:blank');
-    if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame
+    const own = windows.find((item) => item.win.webContents === event.sender);
+    if (!own || event.senderFrame !== own.win.webContents.mainFrame
       || source.protocol !== 'mdkit:' || source.host !== 'app') throw new Error('この画面からは使えません');
     // OS の失敗に含まれる本文や絶対パスを、IPC の診断へ流さない。
-    try { return await run(...args); }
+    try { return await run(own, ...args); }
     catch { throw new Error('操作できませんでした。名前・権限・ファイルの状態を確認してください'); }
   });
-  on('open-file', async () => { const result = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: '文書', extensions: ['md', 'markdown', 'textile', 'diff', 'patch'] }] }); return result.canceled ? null : result.filePaths[0]; });
-  on('open-folder', async () => { const result = await dialog.showOpenDialog(win, { properties: ['openDirectory'] }); return result.canceled ? null : result.filePaths[0]; });
-  on('list', async (folder) => (await fs.readdir(files.absolute(folder), { withFileTypes: true })).filter((entry) => entry.isFile() || entry.isDirectory()).map((entry) => ({ name: entry.name, kind: entry.isDirectory() ? 'folder' : 'file' })));
-  on('read', files.readFile);
-  on('write', files.writeText);
-  on('create', files.createFile);
-  on('initial', () => { const result = initial; initial = null; return result; });
-  on('theme', (source) => { if (['system', 'light', 'dark'].includes(source)) nativeTheme.themeSource = source; });
-  on('paste', () => { win.webContents.paste(); });
-  on('external', async (url) => {
+  on('open-file', async ({ win }) => { const result = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: '文書', extensions: ['md', 'markdown', 'textile', 'diff', 'patch'] }] }); return result.canceled ? null : result.filePaths[0]; });
+  on('open-folder', async ({ win }) => { const result = await dialog.showOpenDialog(win, { properties: ['openDirectory'] }); return result.canceled ? null : result.filePaths[0]; });
+  on('list', async (_own, folder) => (await fs.readdir(files.absolute(folder), { withFileTypes: true })).filter((entry) => entry.isFile() || entry.isDirectory()).map((entry) => ({ name: entry.name, kind: entry.isDirectory() ? 'folder' : 'file' })));
+  on('read', (_own, file) => files.readFile(file));
+  on('write', (_own, ...args) => files.writeText(...args));
+  on('create', (_own, ...args) => files.createFile(...args));
+  on('watch', (own, file) => watch(own, file));
+  on('open-window', async (own, file) => {
+    if (file !== null && argumentFile([file]) !== file) throw new Error('文書だけを開けます');
+    await createWindow(file, own.win);
+  });
+  on('initial', (own) => { const result = own.initial; own.initial = null; return result; });
+  on('theme', (_own, source) => { if (['system', 'light', 'dark'].includes(source)) nativeTheme.themeSource = source; });
+  on('paste', ({ win }) => { win.webContents.paste(); });
+  on('external', async (_own, url) => {
     if (typeof url !== 'string' || !/^https?:\/\//i.test(url) || !['http:', 'https:'].includes(new URL(url).protocol)) throw new Error('http / https だけ開けます');
     await shell.openExternal(url);
   });
-  on('image', async (file) => {
-    if (file === null) { imageGeneration++; images.clear(); return ''; }
-    const generation = imageGeneration;
+  on('image', async (own, file) => {
+    if (file === null) { dropImages(own); return ''; }
+    const { generation } = own;
     const canonical = await fs.realpath(files.absolute(file));
     const type = mime[path.extname(canonical).toLowerCase()];
     if (!type?.startsWith('image/')) throw new Error('画像だけを表示できます');
-    if (generation !== imageGeneration) return '';
-    const token = randomUUID(); images.set(token, { path: canonical, type });
+    if (generation !== own.generation) return '';
+    const token = randomUUID(); images.set(token, { path: canonical, type, own });
     return `mdkit-file://image/${token}`;
   });
 }
-async function createWindow() {
-  win = new BrowserWindow({ width: 1280, height: 860, minWidth: 780, minHeight: 480, title: 'mdkit',
+function dropImages(own) { own.generation++; for (const [token, image] of images) if (image.own === own) images.delete(token); }
+/** 更新時刻を見に行く方法にする。フォルダの変更の通知は、共有フォルダでは届かないことがある。 */
+function watch(own, file) {
+  if (own.watching) unwatchFile(own.watching.file, own.watching.changed);
+  own.watching = null;
+  if (file === null) return;
+  file = files.absolute(file);
+  const changed = () => { if (!own.win.isDestroyed()) own.win.webContents.send('mdkit:changed', file); };
+  watchFile(file, { interval: 1000, persistent: false }, changed);
+  own.watching = { file, changed };
+}
+/** 元の窓に重ならないよう少しずらす。画面からはみ出すなら左上へ戻す。 */
+function placeOf(from) {
+  if (!from) return { width: 1280, height: 860 };
+  const { x, y, width, height } = from.getNormalBounds(), area = screen.getDisplayMatching({ x, y, width, height }).workArea;
+  const next = { x: x + 32, y: y + 32, width, height };
+  return next.x + width > area.x + area.width || next.y + height > area.y + area.height ? { ...next, x: area.x, y: area.y } : next;
+}
+async function createWindow(file = null, from = null) {
+  const win = new BrowserWindow({ ...placeOf(from), minWidth: 780, minHeight: 480, title: 'mdkit',
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, devTools: !app.isPackaged } });
+  const own = { win, initial: file, generation: 0, watching: null };
+  windows.push(own);
+  win.on('focus', () => { windows.push(...windows.splice(windows.indexOf(own), 1)); });
   // 画面が自分のメニューバーを持つ。Electron の物は、キー（F11・コピーなど）のために残して隠す。
   win.setMenuBarVisibility(false);
   win.webContents.on('will-navigate', (event) => event.preventDefault());
@@ -70,7 +97,7 @@ async function createWindow() {
     if (params.isEditable || params.selectionText) items.push({ label: 'すべて選択', role: 'selectAll' });
     if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
   });
-  win.on('closed', () => { win = null; images.clear(); imageGeneration++; });
+  win.on('closed', () => { watch(own, null); dropImages(own); windows.splice(windows.indexOf(own), 1); });
   // ズームは画面が倍率を覚えて変える（Ctrl+ホイール・Ctrl +/-/0）。ここの role に任せると、設定画面の値とずれる。
   const view = [{ role: 'togglefullscreen' }];
   if (!app.isPackaged) view.push({ role: 'toggleDevTools' });
@@ -81,8 +108,12 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', (_event, argv) => {
     const file = argumentFile(argv);
-    if (file) { if (win && !win.webContents.isLoading()) win.webContents.send('mdkit:open', file); else initial = file; }
-    if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
+    const own = windows.at(-1);
+    // ファイルは最後に使った窓で開く。ファイルなしでもう 1 度起動したら、新しい窓を出す。
+    if (!own || !file) { if (app.isReady()) void createWindow(file, own?.win); return; }
+    if (own.win.webContents.isLoading()) own.initial = file; else own.win.webContents.send('mdkit:open', file);
+    if (own.win.isMinimized()) own.win.restore();
+    own.win.focus();
   });
   app.whenReady().then(async () => {
     const dist = await fs.realpath(app.isPackaged ? path.join(__dirname, 'app') : path.join(__dirname, '../dist'));
@@ -108,8 +139,8 @@ else {
     });
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     session.defaultSession.setPermissionCheckHandler(() => false);
-    handlers(); await createWindow();
-    app.on('activate', () => { if (!win) void createWindow(); });
+    handlers(); await createWindow(argumentFile(process.argv));
+    app.on('activate', () => { if (!windows.length) void createWindow(); });
   }).catch(() => { console.error('mdkit を起動できませんでした。先に画面をビルドしてください'); app.exit(1); });
   app.on('window-all-closed', () => app.quit());
 }

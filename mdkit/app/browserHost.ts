@@ -153,6 +153,15 @@ export function browserHost(events: AppEvents): AppHost {
       return entries;
     },
     async read(id) { const file = await getFile(id); return readDocument(id, file.name, new Uint8Array(await file.arrayBuffer())); },
+    watch(id, changed) {
+      const handle = handles.get(id);
+      if (!handle) return () => {};
+      let stamp: string | null = null;
+      const look = () => void handle.getFile().then((file) => { const now = `${file.lastModified}:${file.size}`; if (stamp !== null && stamp !== now) changed(); stamp = now; }, () => {});
+      look();
+      const timer = setInterval(look, 2000);
+      return () => clearInterval(timer);
+    },
     setDocument(next) { resetImages(); doc = next; },
     async resolve(rel) {
       const source = doc;

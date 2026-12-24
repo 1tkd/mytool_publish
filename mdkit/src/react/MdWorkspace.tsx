@@ -19,9 +19,16 @@ import { FindBar, type FindBarHandle } from "./FindBar.tsx";
 import { noResult, type Finder } from "./finder.ts";
 import { viewFinder } from "./viewFind.ts";
 import { TableFilters } from "../core/tableFilter.ts";
+import { MergeDialog, type MergeInput } from "./MergeDialog.tsx";
 import "./mdkit.css";
 
 export type MdMode = "view" | "split" | "rich" | "source";
+/** Ctrl+1〜4 の順。殻のボタンの並びもこれに合わせる。 */
+export const modeOrder: readonly MdMode[] = ["view", "rich", "source", "split"];
+export const modeNames: Record<MdMode, string> = { view: "表示", rich: "編集", source: "ソース", split: "並列" };
+export function modeOfKey(event: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }): MdMode | null {
+  return (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && /^[1-4]$/.test(event.key) ? modeOrder[Number(event.key) - 1] : null;
+}
 export interface MdWorkspaceHandle {
   copyAs(format: Format): void;
   openConvert(): void;
@@ -32,6 +39,8 @@ export interface MdWorkspaceHandle {
   whenReady(run: () => void): void;
   openFind(replace: boolean): void;
   save(): void;
+  /** 表示のしかたを替えて、本文にフォーカスを移す。 */
+  switchTo(mode: MdMode): void;
 }
 /** 「変更を表示」。文書ごとではなく端末の好みとして覚える。 */
 export const showsChanges = (raw: string | null) => raw === "shown";
@@ -94,6 +103,11 @@ export function MdWorkspace(props: Props) {
   const value = draft?.text ?? normalizeLf(text);
   const dirty = draft !== null && draft.cleanText !== draft.text;
   const editable = base !== null && !!host.save;
+  const [merging, setMerging] = useState<(MergeInput & { original: string; base: MdSaveBase }) | null>(null);
+  // 外での書き換えを読み直したときの、読み直す前の本文。何が変わったかを見られるように持つ。
+  const [reread, setReread] = useState<{ before: string; shown: boolean } | null>(null);
+  const [adopted, setAdopted] = useState(0);
+  const overlay = wantsChanges || !!reread?.shown;
 
   const [filters] = useState(() => new TableFilters());
   const [finding, setFinding] = useState<{ replacing: boolean; selected: string } | null>(null);
@@ -118,11 +132,16 @@ export function MdWorkspace(props: Props) {
     setFinding((now) => ({ replacing: replacing || !!now?.replacing, selected }));
     findBar.current?.focus(selected);
   };
-  const closeFind = () => { finder()?.find(null); setFinding(null); if (mode === "rich") rich.current?.focus(); else if (mode === "view") scroller.current?.focus({ preventScroll: true }); else sourceEditor.current?.focus(); };
-  const onFindKey = (event: KeyboardEvent) => {
+  const focusBody = () => { if (mode === "rich") rich.current?.whenReady(() => rich.current?.focus()); else if (mode === "view") scroller.current?.focus({ preventScroll: true }); else sourceEditor.current?.focus(); };
+  const closeFind = () => { finder()?.find(null); setFinding(null); focusBody(); };
+  // キーで替えたときは、続けて打てるように本文へ移す。替える前の本文は消えるので、移さないとキーが届かなくなる。
+  const refocus = useRef(false);
+  const switchTo = (next: MdMode) => { if (next === mode) return; refocus.current = true; props.onModeChange(next); };
+  const onKey = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing || event.altKey || event.target instanceof Element && event.target.closest("dialog, .mdk-menu")) return;
-    const key = event.key.toLowerCase(), control = event.ctrlKey || event.metaKey;
-    if (control && !event.shiftKey && (key === "f" || key === "h")) openFind(key === "h");
+    const key = event.key.toLowerCase(), control = event.ctrlKey || event.metaKey, next = modeOfKey(event);
+    if (next) switchTo(next);
+    else if (control && !event.shiftKey && (key === "f" || key === "h")) openFind(key === "h");
     else if (key === "f3" && !control) { if (finding) findBar.current?.step(event.shiftKey ? -1 : 1); else openFind(false); }
     else return;
     event.preventDefault(); event.stopPropagation();
@@ -140,11 +159,21 @@ export function MdWorkspace(props: Props) {
     const current = live.current;
     if (!current) { commit(resumeDraft(id, text, base)); return; }
     // 自分の保存後の通知なら何もしない。カーソル・スクロール・モードを残すため。
-    if (base.sha256 === current.base.sha256) return;
+    if (base.sha256 === current.base.sha256) {
+      // 外での書き換えが、元に戻された。
+      if (current.conflict) { commit({ ...current, conflict: false }); setMessage(""); }
+      return;
+    }
     if (current.cleanText !== current.text || current.conflict) {
       commit({ ...current, conflict: true });
-      setMessage("外で書き換えられました");
-    } else commit({ original: text, text: normalizeLf(text), cleanText: normalizeLf(text), base, origin: "source", noticed: current.noticed, conflict: false });
+      setMessage("");
+    } else {
+      kept.current = settled.current ?? position();
+      const before = normalizeLf(current.original);
+      if (before !== normalizeLf(text)) setReread((now) => ({ before: now?.before ?? before, shown: !!now?.shown }));
+      setAdopted((count) => count + 1);
+      commit({ original: text, text: normalizeLf(text), cleanText: normalizeLf(text), base, origin: "source", noticed: current.noticed, conflict: false });
+    }
   }, [id, text, base, commit]);
   useEffect(() => { props.onDirtyChange?.(dirty || !!draft?.conflict); }, [dirty, draft?.conflict, props.onDirtyChange]);
 
@@ -166,7 +195,7 @@ export function MdWorkspace(props: Props) {
     rich.current?.flush();
     const snapshot = live.current;
     if (!snapshot) return;
-    if (snapshot.conflict) { setMessage("ほかで書き換えられています"); return; }
+    if (snapshot.conflict) { setMessage("保存していません"); return; }
     if (snapshot.cleanText === snapshot.text) return;
     busy.current = true;
     setSaving(true);
@@ -180,10 +209,10 @@ export function MdWorkspace(props: Props) {
         const stored = result.base.crlf ? outgoing.replace(/\n/g, "\r\n") : outgoing;
         // 保存待ちの間に入力した分は残す。成功した本文だけを次の照合元にする。
         commit({ ...current, original: stored, text: current.text, cleanText: snapshot.text, base: result.base, conflict: false });
-        setMessage("保存しました");
+        setMessage("保存しました"); setReread(null);
       } else if (result.reason === "conflict") {
         commit({ ...current, conflict: true });
-        setMessage("ほかで書き換えられています");
+        setMessage("保存していません");
       } else setMessage(result.reason === "unrepresentable" ? `この符号化（${snapshot.base.encoding}）で表せない文字があります` : result.message);
     } catch { setMessage("保存できませんでした。本文は下書きに残っています"); }
     finally { busy.current = false; setSaving(false); }
@@ -198,6 +227,25 @@ export function MdWorkspace(props: Props) {
       commit({ original: loaded.text, text: normalizeLf(loaded.text), cleanText: normalizeLf(loaded.text), base: loaded.base, origin: "source", noticed: live.current?.noticed ?? false, conflict: false });
       setMessage(""); setDiscarding(false);
     } catch { setMessage("読み直せませんでした。下書きは残っています"); }
+  };
+  const openMerge = async () => {
+    if (busy.current) return;
+    rich.current?.flush();
+    try {
+      const loaded = props.onReload ? await props.onReload() : base ? { text, base } : null, current = live.current;
+      if (!loaded || !current) return;
+      if (loaded.base.sha256 === current.base.sha256) { commit({ ...current, conflict: false }); setMessage(""); return; }
+      setMerging({ before: normalizeLf(current.original), mine: draftSaveText(current), theirs: normalizeLf(loaded.text), original: loaded.text, base: loaded.base });
+    } catch { host.notify("今のファイルを読めませんでした。消されたか、名前が変わったか、ほかのアプリが使っています。自分の本文は残っています"); }
+  };
+  const applyMerge = (merged: string, thenSave: boolean) => {
+    const current = live.current;
+    if (!merging || !current) return;
+    const newest = latest.current.base;
+    // 合わせている間にまた書き換えられていたら、もう 1 度知らせる。
+    commit({ original: merging.original, text: merged, cleanText: merging.theirs, base: merging.base, origin: "source", noticed: current.noticed, conflict: !!newest && newest.sha256 !== merging.base.sha256 });
+    setMerging(null); setReread(null); setMessage(""); setDiscarding(false);
+    setTimeout(() => { if (thenSave) void save(); focusBody(); });
   };
   const discard = () => {
     const current = live.current;
@@ -231,7 +279,7 @@ export function MdWorkspace(props: Props) {
   }, [preview, mode, syncLine, scroller]);
 
   /** 重ねて見せる相手。保存先の無い文書（変換して見せている物など）では比べない。 */
-  const before = wantsChanges && draft ? normalizeLf(draft.original) : null;
+  const before = reread?.shown ? reread.before : wantsChanges && draft ? normalizeLf(draft.original) : null;
   const position = (): number | null => {
     if (mode === "rich") return rich.current?.top() ?? null;
     if (mode === "source" || mode === "split") return sourceEditor.current?.top() ?? null;
@@ -247,7 +295,9 @@ export function MdWorkspace(props: Props) {
     else if (scroller.current) showLine(scroller.current, () => markedSpans(scroller.current!, blockLines(value)), to);
   };
   const kept = useRef<number | null>(null);
-  useLayoutEffect(() => { if (kept.current !== null) reveal(kept.current); kept.current = null; }, [mode, wantsChanges]);
+  useLayoutEffect(() => { if (kept.current !== null) reveal(kept.current); kept.current = null; if (refocus.current) { refocus.current = false; focusBody(); } }, [mode, overlay]);
+  // 読み直した本文は編集欄が effect で入れ替えるので、その後に元の位置へ戻す。
+  useEffect(() => { if (adopted && kept.current !== null) { reveal(kept.current); kept.current = null; } }, [adopted]);
   const onHash = (hash: string) => {
     const found = props.onHash(hash);
     settled.current = null;
@@ -275,22 +325,22 @@ export function MdWorkspace(props: Props) {
     } catch { host.notify("変換結果をコピーできませんでした"); }
   };
   const openConvert = () => { currentText(); setConverting(true); };
-  useImperativeHandle(props.ref, () => ({ copyAs: (format) => void copyAs(format), openConvert, openFind, save: () => void save(), position: () => settled.current ?? position() ?? 1, reveal,
+  useImperativeHandle(props.ref, () => ({ copyAs: (format) => void copyAs(format), openConvert, openFind, save: () => void save(), switchTo, position: () => settled.current ?? position() ?? 1, reveal,
     whenReady: (run) => { if (mode === "rich") rich.current?.whenReady(run); else run(); } }));
   const saveGroup = editable && <div className="mdk-bar-group" role="group" aria-label="保存と下書き">
     {message && <span role="status">{message}</span>}
     <span role="status">{dirty || draft?.conflict ? "●未保存" : "保存済み"}{saving ? "・保存中…" : ""}</span>
-    <button type="button" disabled={!dirty || saving} onClick={() => void save()}>保存</button>
+    <button type="button" title="保存（Ctrl+S）" disabled={!dirty || saving} onClick={() => void save()}>保存</button>
     <button type="button" disabled={!dirty || saving} onClick={() => setDiscarding(true)}>破棄</button>
   </div>;
   const moved = (event: SyntheticEvent) => { if (!(event.target instanceof Element && event.target.closest(".mdk-savebar"))) settled.current = null; };
-  return <div ref={root} className="mdk-workspace" onWheelCapture={moved} onPointerDownCapture={moved} onKeyDownCapture={(event) => { moved(event); onFindKey(event); }} onTouchMoveCapture={moved} style={{ "--mdk-text-size": `${textSize}px`, "--mdk-page-width": mode === "split" ? "100%" : `${pageWidth}%` } as CSSProperties} onKeyDown={(event) => {
+  return <div ref={root} className="mdk-workspace" onWheelCapture={moved} onPointerDownCapture={moved} onKeyDownCapture={(event) => { moved(event); onKey(event); }} onTouchMoveCapture={moved} style={{ "--mdk-text-size": `${textSize}px`, "--mdk-page-width": mode === "split" ? "100%" : `${pageWidth}%` } as CSSProperties} onKeyDown={(event) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" && !event.nativeEvent.isComposing) {
       event.preventDefault(); void save();
     }
     if (mode !== "view") event.stopPropagation();
   }}>
-    <BeforeSwitch view={`${mode}${wantsChanges}`} take={() => { kept.current = settled.current ?? position(); }} />
+    <BeforeSwitch view={`${mode}${overlay}`} take={() => { kept.current = settled.current ?? position(); }} />
     {props.bar !== undefined ? props.bar && createPortal(saveGroup, props.bar) : <div className="mdk-savebar">
       {saveGroup}
       <div className="mdk-bar-group mdk-bar-end">
@@ -310,18 +360,25 @@ export function MdWorkspace(props: Props) {
     </div>}
     {converting && <ConvertDialog text={live.current ? draftSaveText(live.current) : value} host={host} onClose={() => setConverting(false)} />}
     {draft?.conflict && <div className="mdk-message" role="alert">
-      <span>ほかで書き換えられています（外で書き換えられました）。</span>
+      <span>ほかのアプリがこのファイルを書き換えました。未保存の変更は、ここに残っています。</span>
+      <button type="button" className="mdk-primary" disabled={saving} onClick={() => void openMerge()}>違いを見て合わせる…</button>
       <button type="button" disabled={saving} onClick={() => void reload()}>読み直す（自分の変更を捨てる）</button>
       <button type="button" onClick={() => {
         const current = live.current;
         if (current) void navigator.clipboard?.writeText(draftSaveText(current)).then(() => setMessage("コピーしました"), () => host.notify("本文をコピーできませんでした"));
       }}>自分の本文をコピー</button>
     </div>}
+    {reread && !draft?.conflict && <div className="mdk-message" role="status">
+      <span>ほかのアプリが書き換えたので、読み直しました。</span>
+      <button type="button" aria-pressed={reread.shown} onClick={() => setReread({ ...reread, shown: !reread.shown })}>変わった所を見る</button>
+      <button type="button" onClick={() => setReread(null)}>閉じる</button>
+    </div>}
+    {merging && <MergeDialog before={merging.before} mine={merging.mine} theirs={merging.theirs} canSave={!!host.save} onApply={applyMerge} onClose={() => { setMerging(null); setTimeout(focusBody); }} />}
     {discarding && <div className="mdk-message" role="alertdialog" aria-label="変更を破棄">
       <span>変更を捨てて、読んだ本文へ戻しますか。</span>
       <button type="button" onClick={discard}>変更を捨てる</button><button type="button" onClick={() => setDiscarding(false)}>戻る</button>
     </div>}
-    {finding && <FindBar ref={findBar} finder={finder} ready={(run) => { if (mode === "rich") rich.current?.whenReady(run); else run(); }} result={found} selected={finding.selected} replacing={finding.replacing} view={`${mode}${wantsChanges}`} onClose={closeFind} onNotice={(text) => host.notify(text)}
+    {finding && <FindBar ref={findBar} finder={finder} ready={(run) => { if (mode === "rich") rich.current?.whenReady(run); else run(); }} result={found} selected={finding.selected} replacing={finding.replacing} view={`${mode}${overlay}`} onClose={closeFind} onNotice={(text) => host.notify(text)}
       onReplacing={!editable ? null : (on) => { if (on && mode === "view") props.onModeChange("rich"); setFinding((now) => now && { ...now, replacing: on }); }} />}
     {count && <div className="mdk-changes" role="group" aria-label="変更">
       {count.added || count.removed ? <><del>− 削除 {count.removed} 行</del><ins>＋ 追加 {count.added} 行</ins>

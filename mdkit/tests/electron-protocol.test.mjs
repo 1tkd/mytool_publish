@@ -20,18 +20,23 @@ test("Electron の殻は窓を隔離し、dist の外と未登録の画像を配
   let checked;
   let startup;
   const external = [];
+  const opened = [], watched = new Map();
   class Window extends EventEmitter {
     constructor(options) {
-      super(); this.options = options; window = this;
+      super(); this.options = options; window ??= this; opened.push(this);
+      this.sent = [];
       this.webContents = new EventEmitter();
       this.webContents.mainFrame = { url: "mdkit://app/index.html" };
+      this.webContents.isLoading = () => false; this.webContents.send = (...args) => this.sent.push(args);
       this.webContents.setWindowOpenHandler = (fn) => { this.openWindow = fn; };
     }
+    getNormalBounds() { return { x: 0, y: 0, width: 1280, height: 860 }; }
+    isDestroyed() { return false; } isMinimized() { return false; } focus() { this.emit("focus"); }
     setMenuBarVisibility(shown) { this.menuShown = shown; }
     async loadURL(url) { this.url = url; }
   }
   const app = new EventEmitter();
-  Object.assign(app, { isPackaged: false, requestSingleInstanceLock: () => true,
+  Object.assign(app, { isPackaged: false, isReady: () => true, requestSingleInstanceLock: () => true,
     whenReady: () => ({ then: (run) => { startup = Promise.resolve().then(run); return startup; } }),
     quit() {}, exit() { throw new Error("起動に失敗"); } });
   const mockFs = {
@@ -42,14 +47,14 @@ test("Electron の殻は窓を隔離し、dist の外と未登録の画像を配
   const electron = { app, BrowserWindow: Window,
     Menu: { buildFromTemplate: (value) => value, setApplicationMenu() {} },
     protocol: { registerSchemesAsPrivileged: (value) => { schemes = value; }, handle: (scheme, fn) => handlers.set(scheme, fn) },
-    ipcMain: { handle: (name, fn) => ipc.set(name, fn) }, dialog: {}, nativeTheme,
+    ipcMain: { handle: (name, fn) => ipc.set(name, fn) }, dialog: {}, nativeTheme, screen: { getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }) },
     shell: { openExternal: async (url) => external.push(url) },
     session: { defaultSession: { setPermissionRequestHandler: (fn) => { requested = fn; }, setPermissionCheckHandler: (fn) => { checked = fn; } } },
   };
   const require = createRequire(main);
   runInNewContext(await readFile(main, "utf8"), {
     require: (name) => name === "electron" ? electron : name === "node:fs/promises" ? mockFs
-      : name === "./files.cjs" ? { ...native, readFile: async () => new TextEncoder().encode("<svg/>") } : require(name),
+      : name === "node:fs" ? { watchFile: (file, _options, run) => watched.set(file, run), unwatchFile: (file) => watched.delete(file) } : name === "./files.cjs" ? { ...native, readFile: async () => new TextEncoder().encode("<svg/>") } : require(name),
     __dirname: dirname, process: { argv: [] }, Response, URL, console,
   });
   await startup;
@@ -82,6 +87,25 @@ test("Electron の殻は窓を隔離し、dist の外と未登録の画像を配
   assert.equal(response.status, 200); assert.equal(response.headers.get("content-type"), "image/svg+xml");
   assert.equal(response.headers.get("content-security-policy"), "sandbox");
   await assert.rejects(ipc.get("mdkit:image")(event, path.resolve(dirname, "secret.txt")));
+  // 窓ごとに、最初に開くファイル・画像の許可・見張りを分ける。
+  const file = path.resolve(dirname, "資料.md");
+  for (const bad of [path.resolve(dirname, "a.exe"), "a.md", 1, undefined]) await assert.rejects(ipc.get("mdkit:open-window")(event, bad));
+  await ipc.get("mdkit:open-window")(event, file);
+  assert.equal(opened.length, 2); assert.deepEqual([opened[1].options.x, opened[1].options.y], [32, 32]);
+  assert.equal(opened[1].options.webPreferences.sandbox, true); assert.equal(opened[1].openWindow().action, "deny");
+  const second = { sender: opened[1].webContents, senderFrame: opened[1].webContents.mainFrame };
+  await assert.rejects(ipc.get("mdkit:initial")({ sender: opened[1].webContents, senderFrame: opened[0].webContents.mainFrame }));
+  assert.equal(await ipc.get("mdkit:initial")(event), null); assert.equal(await ipc.get("mdkit:initial")(second), file); assert.equal(await ipc.get("mdkit:initial")(second), null);
+  const other = await ipc.get("mdkit:image")(second, path.resolve(dirname, "image.svg"));
   await ipc.get("mdkit:image")(event, null);
-  assert.equal((await image(new Request(imageUrl))).status, 404);
+  assert.equal((await image(new Request(imageUrl))).status, 404); assert.equal((await image(new Request(other))).status, 200);
+  await ipc.get("mdkit:watch")(second, file); watched.get(file)();
+  assert.deepEqual(opened[1].sent, [["mdkit:changed", file]]); assert.deepEqual(opened[0].sent, []);
+  await assert.rejects(ipc.get("mdkit:watch")(second, "a.md"));
+  await ipc.get("mdkit:watch")(second, file);
+  // もう 1 度の起動: ファイルは最後に使った窓へ、ファイルなしなら新しい窓。
+  opened[0].focus(); app.emit("second-instance", null, [file]); assert.deepEqual(opened[0].sent, [["mdkit:open", file]]);
+  app.emit("second-instance", null, []); assert.equal(opened.length, 3);
+  opened[1].emit("closed"); assert.equal(watched.size, 0); assert.equal((await image(new Request(other))).status, 404);
+  await assert.rejects(ipc.get("mdkit:initial")(second));
 });

@@ -14,6 +14,16 @@ function textOf(node: ElementContent): string {
   if (node.type !== "element" || has(node, "mdk-comment") || has(node, "mdk-del")) return "";
   return node.tagName === "br" ? "\n" : node.tagName === "img" ? String(node.properties.alt ?? "") : node.children.map(textOf).join("");
 }
+/** 値の全部に取り消し線が付いているか。直接編集の `cellStruck` と同じ決まり。 */
+function struckOf(cell: Element): boolean {
+  let seen = false, all = true;
+  const visit = (node: ElementContent, on: boolean) => {
+    if (node.type === "text" ? node.value.trim() : node.type === "element" && node.tagName === "img") { seen = true; if (!on) all = false; }
+    else if (isElement(node) && !has(node, "mdk-comment") && !has(node, "mdk-del")) node.children.forEach((child) => visit(child, on || /^(?:del|s|strike)$/.test(node.tagName)));
+  };
+  cell.children.forEach((child) => visit(child, false));
+  return seen && all;
+}
 const changed = (node: Element): boolean => node.children.some((child) => isElement(child) && (has(child, "mdk-add") || has(child, "mdk-del") || changed(child)));
 const parts = (node: Element, tag: RegExp) => node.children.filter((child): child is Element => child.type === "element" && tag.test(child.tagName));
 /** 見出しが 1 行だけの表（Markdown の表）だけを扱う。 */
@@ -45,7 +55,7 @@ export function rehypeTables() {
   };
 }
 
-interface TableValue { rules: Map<unknown, { rule: ColumnDef | null; text: string; color: string | null }>; hidden: Set<unknown>; heads: Element[]; active: boolean[]; open(anchor: globalThis.Element, col: number): void }
+interface TableValue { rules: Map<unknown, { rule: ColumnDef | null; text: string; color: string | null; struck: boolean }>; hidden: Set<unknown>; heads: Element[]; active: boolean[]; open(anchor: globalThis.Element, col: number): void }
 const TableContext = createContext<TableValue | null>(null);
 
 export function FilterBar({ rows, onClear }: { rows: string; onClear(): void }) {
@@ -62,9 +72,10 @@ export function MdTable({ node, ...props }: ComponentProps<"table"> & ExtraProps
     if (!found) return null;
     const rows = found.rows.map((row) => cellsOf(row)), texts = rows.map((row) => row.map(textOf)), heads = cellsOf(found.header), headers = heads.map(textOf);
     const extension = typeof node!.properties.dataMdkRules === "string" ? parseExtension(node!.properties.dataMdkRules) : null, defs = rulesOf(extension, headers), colors = colorsOf(extension, headers), rules: TableValue["rules"] = new Map();
+    for (const cell of heads) if (struckOf(cell)) rules.set(cell, { rule: null, text: "", color: null, struck: true });
     rows.forEach((row, y) => row.forEach((cell, x) => {
-      const text = columnName(texts[y][x]), color = colorOf(colors[x] ?? [], text), rule = changed(cell) ? null : defs[x] ?? null;
-      if (rule || color) rules.set(cell, { rule, text, color });
+      const text = columnName(texts[y][x]), struck = struckOf(cell), color = struck ? null : colorOf(colors[x] ?? [], text), rule = changed(cell) ? null : defs[x] ?? null;
+      if (rule || color || struck) rules.set(cell, { rule, text, color, struck });
     }));
     return { rows: found.rows, texts, heads, headers, rules };
   }, [node, key]);
@@ -85,18 +96,18 @@ export function MdRow({ node, className, ...props }: ComponentProps<"tr"> & Extr
   const hidden = useContext(TableContext)?.hidden.has(node);
   return <tr {...props} className={[className, hidden && "mdk-row-hidden"].filter(Boolean).join(" ") || undefined} />;
 }
-export function MdHead({ node, children, ...props }: ComponentProps<"th"> & ExtraProps) {
+export function MdHead({ node, children, className, ...props }: ComponentProps<"th"> & ExtraProps) {
   const table = useContext(TableContext), col = node && table ? table.heads.indexOf(node) : -1;
-  return <th {...props}>{col >= 0 && <button type="button" className={`mdk-filter-button${table!.active[col] ? " mdk-filter-on" : ""}`} title={table!.active[col] ? "この列で絞り込み中" : "この列で絞り込む"} aria-label="この列で絞り込む"
+  return <th {...props} className={[className, table?.rules.get(node)?.struck && "mdk-cell-struck"].filter(Boolean).join(" ") || undefined}>{col >= 0 && <button type="button" className={`mdk-filter-button${table!.active[col] ? " mdk-filter-on" : ""}`} title={table!.active[col] ? "この列で絞り込み中" : "この列で絞り込む"} aria-label="この列で絞り込む"
     onClick={(event) => { event.stopPropagation(); table!.open(event.currentTarget, col); }} />}{children}</th>;
 }
 export function MdCell({ node, children, className, ...props }: ComponentProps<"td"> & ExtraProps) {
   const found = useContext(TableContext)?.rules.get(node);
   if (!found) return <td {...props} className={className}>{children}</td>;
-  const { rule, text } = found, look = found.color === null ? null : colorLook(found.color);
+  const { rule, text } = found, look = found.color === null ? null : colorLook(found.color), struck = found.struck && "mdk-cell-struck";
   const paint = look ? { "data-color": look.name, style: { ...props.style, ...look.style } } : {};
-  if (!rule) return <td {...props} {...paint} className={[className, look?.className].filter(Boolean).join(" ")}>{children}</td>;
+  if (!rule) return <td {...props} {...paint} className={[className, look?.className, struck].filter(Boolean).join(" ")}>{children}</td>;
   const good = fits(rule, text), on = isOn(rule, text);
   const mark: ReactNode = rule.kind === "checkbox" ? <span className="mdk-check" role="checkbox" aria-checked={good ? on : "mixed"} aria-disabled="true" aria-label={text || "（空）"} title={text || undefined} /> : <span className="mdk-choose" aria-hidden />;
-  return <td {...props} {...paint} className={[className, look?.className, `mdk-cell-${rule.kind}`, good ? "" : "mdk-cell-bad"].filter(Boolean).join(" ")} data-state={rule.kind !== "checkbox" ? undefined : !good ? "bad" : on ? "on" : "off"} title={good ? undefined : "この列で決めた値ではありません"}>{mark}<span className="mdk-cell-text">{children}</span></td>;
+  return <td {...props} {...paint} className={[className, look?.className, struck, `mdk-cell-${rule.kind}`, good ? "" : "mdk-cell-bad"].filter(Boolean).join(" ")} data-state={rule.kind !== "checkbox" ? undefined : !good ? "bad" : on ? "on" : "off"} title={good ? undefined : "この列で決めた値ではありません"}>{mark}<span className="mdk-cell-text">{children}</span></td>;
 }
