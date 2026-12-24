@@ -19,4 +19,6 @@ export interface MdHost {
   save?(text: string, base: MdSaveBase): Promise<MdSaveResult>;
   saveAs?(name: string, text: string): Promise<MdSaveResult>;
   suggestName?(name: string): Promise<string>;
+  /** 今の編集欄へ貼り付ける。画面からクリップボードを読めない殻だけが用意する。 */
+  paste?(): Promise<void>;
 }

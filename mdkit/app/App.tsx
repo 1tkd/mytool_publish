@@ -10,16 +10,20 @@ import { electronHost } from "./electronHost.ts";
 import type { AppDocument } from "./fileCodec.ts";
 import { documentName, target, type TreeEntry } from "./types.ts";
 import { parentPath } from "./nativePath.ts";
+import { usePref, useTextPref } from "../src/react/prefs.ts";
+import { useZoomInput } from "../src/react/zoomInput.ts";
+import { applyTheme } from "./themes.ts";
+import { Settings } from "./Settings.tsx";
 import "./app.css";
 
-function Modal({ children, label, cancel }: { children: ReactNode; label: string; cancel(): void }) {
+function Modal({ children, label, cancel, side }: { children: ReactNode; label: string; cancel(): void; side?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const previous = document.activeElement;
     ref.current?.showModal();
     return () => { ref.current?.close(); if (previous instanceof HTMLElement) previous.focus({ preventScroll: true }); };
   }, []);
-  return <dialog ref={ref} className="mdk-app-dialog" aria-label={label} onCancel={(event) => { event.preventDefault(); cancel(); }}>{children}</dialog>;
+  return <dialog ref={ref} className={side ? "mdk-app-dialog mdk-app-side" : "mdk-app-dialog"} aria-label={label} onCancel={(event) => { event.preventDefault(); cancel(); }}>{children}</dialog>;
 }
 
 export function App() {
@@ -52,6 +56,18 @@ export function App() {
     };
     return window.mdkitNative ? electronHost(window.mdkitNative, events) : browserHost(events);
   });
+  const [settings, setSettings] = useState(false);
+  const theme = useTextPref("theme");
+  const [zoom] = usePref("zoom");
+  // ブラウザは Ctrl+ホイールの拡大を自分で持つので、exe のときだけ受ける。
+  useZoomInput(null, host.native ? "zoom" : null);
+  useLayoutEffect(() => { window.mdkitNative?.setZoom(zoom / 100); }, [zoom]);
+  useLayoutEffect(() => {
+    applyTheme();
+    const media = matchMedia("(prefers-color-scheme: dark)");
+    media.addEventListener("change", applyTheme);
+    return () => media.removeEventListener("change", applyTheme);
+  }, [theme]);
   const onDirty = useCallback((value: boolean) => setDirty(value), []);
   const onHash = useCallback((hash: string): boolean => {
     if (!article.current || !scroller.current) return false;
@@ -160,7 +176,9 @@ export function App() {
       <strong className="mdk-app-filename" title={doc?.id}>{doc?.name ?? "mdkit"}{dirty ? " ●未保存" : ""}</strong>
       {doc && !textile && <div role="group" aria-label="表示のしかた">{([["view", "表示"], ["split", "並べて"], ["rich", "直接編集"], ["source", "ソース"]] as [MdMode, string][]).map(([value, label]) =>
         <button key={value} type="button" aria-pressed={mode === value} onClick={() => setMode(value)}>{label}</button>)}</div>}
+      <button type="button" onClick={() => setSettings(true)}>設定</button>
     </header>
+    {settings && <Modal label="設定" side cancel={() => setSettings(false)}><Settings native={host.native} onClose={() => setSettings(false)} /></Modal>}
     {host.fallback && <div className="mdk-app-notice">ブラウザのファイル API を使えません。元のファイルは読むだけで、保存は同じ名前のダウンロードになります。</div>}
     {notice && <div className="mdk-app-notice" role="status"><span>{notice.text}</span>{notice.url && <><input aria-label="リンクの URL" readOnly value={notice.url} onFocus={(e) => e.currentTarget.select()} /><button type="button" onClick={() => void copyText(notice.url!).catch(() => {})}>コピー</button></>}<button type="button" onClick={() => setNotice(null)}>閉じる</button></div>}
     <div className="mdk-app-body" style={{ gridTemplateColumns: `${width}px 6px minmax(0,1fr)` }}>
@@ -184,8 +202,8 @@ export function App() {
       try { const loaded = await host.newDocument(name); install(loaded); setName(null); setMode("source"); if (host.root) await loadTree(host.creationFolder ?? host.root.id); }
       catch { setNameError("作れませんでした。同じ名前とフォルダの権限を確認してください"); }
       finally { setCreating(false); }
-    }}><h2>新しい md</h2><label>名前 <input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label><p role="status">{nameError}</p><button disabled={creating}>作る</button> <button type="button" onClick={() => setName(null)}>戻る</button></form></Modal>}
+    }}><h2>新しい md</h2><label>名前 <input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label><p role="status">{nameError}</p><div className="mdk-dialog-actions"><button type="button" onClick={() => setName(null)}>戻る</button><button disabled={creating}>作る</button></div></form></Modal>}
     {utf8 && <Modal label="保存の符号化" cancel={() => { utf8(false); setUtf8(null); }}><p>この文書は UTF-8 以外で書かれています。UTF-8 で保存し直しますか。</p>
-      <button autoFocus type="button" onClick={() => { utf8(true); setUtf8(null); }}>UTF-8 で保存し直す</button> <button type="button" onClick={() => { utf8(false); setUtf8(null); }}>戻る</button></Modal>}
+      <div className="mdk-dialog-actions"><button type="button" onClick={() => { utf8(false); setUtf8(null); }}>戻る</button><button autoFocus type="button" onClick={() => { utf8(true); setUtf8(null); }}>UTF-8 で保存し直す</button></div></Modal>}
   </div>;
 }

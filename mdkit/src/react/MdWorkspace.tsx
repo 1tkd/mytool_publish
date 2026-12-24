@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import type { MdHost, MdSaveBase } from "../host.ts";
 import { normalizeLf } from "../core/text.ts";
 import { clearDraft, draftSaveText, resumeDraft, setDraft, type MdDraft } from "./drafts.ts";
@@ -8,6 +8,8 @@ import { RichEditor, type RichEditorHandle } from "./RichEditor.tsx";
 import { ConvertDialog } from "./ConvertDialog.tsx";
 import { convert, type Format } from "../core/formats/index.ts";
 import { copyText } from "./clipboard.ts";
+import { prefRanges, stepPref, usePref } from "./prefs.ts";
+import { useZoomInput } from "./zoomInput.ts";
 import "./mdkit.css";
 
 export type MdMode = "view" | "split" | "rich" | "source";
@@ -23,6 +25,8 @@ interface Props {
   onHash(hash: string): boolean;
   scrollerRef?: RefObject<HTMLDivElement | null>;
   articleRef?: RefObject<HTMLElement | null>;
+  /** 殻に全体のズームが無いとき、Ctrl+ホイールで文字の大きさを変える。 */
+  wheelTextSize?: boolean;
 }
 
 export function MdWorkspace(props: Props) {
@@ -43,6 +47,10 @@ export function MdWorkspace(props: Props) {
   const line = useRef(1);
   const anchors = useRef<{ line: number; element: HTMLElement }[]>([]);
   const [ratio, setRatio] = useState(50);
+  const [pageWidth, setPageWidth] = usePref("pageWidth");
+  const [textSize] = usePref("textSize");
+  const root = useRef<HTMLDivElement>(null);
+  useZoomInput(root, props.wheelTextSize ? "textSize" : null);
   const split = useRef<HTMLDivElement>(null);
   const [preview, setPreview] = useState(draft?.text ?? normalizeLf(text));
   const value = draft?.text ?? normalizeLf(text);
@@ -162,24 +170,32 @@ export function MdWorkspace(props: Props) {
       host.notify(`コピーしました。警告 ${result.warnings.length} 件${result.warnings.length ? `\n${result.warnings.join("\n")}` : ""}`);
     } catch { host.notify("変換結果をコピーできませんでした"); }
   };
-  return <div className="mdk-workspace" onKeyDown={(event) => {
+  return <div ref={root} className="mdk-workspace" style={{ "--mdk-text-size": `${textSize}px`, "--mdk-page-width": mode === "split" ? "100%" : `${pageWidth}%` } as CSSProperties} onKeyDown={(event) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" && !event.nativeEvent.isComposing) {
       event.preventDefault(); void save();
     }
     if (mode !== "view") event.stopPropagation();
   }}>
-    <div className="mdk-savebar" role="group" aria-label="記法の変換">
-      <button type="button" onClick={() => { currentText(); setConverting(true); }}>変換…</button>
-      <button type="button" onClick={() => void copyAs("redmine")}>Redmine 記法でコピー</button>
-      <button type="button" onClick={() => void copyAs("textile")}>Textile でコピー</button>
+    <div className="mdk-savebar">
+      {editable && <div className="mdk-bar-group" role="group" aria-label="保存と下書き">
+        <span role="status">{dirty || draft?.conflict ? "●未保存" : "保存済み"}{saving ? "・保存中…" : ""}</span>
+        <button type="button" disabled={!dirty || saving} onClick={() => void save()}>保存</button>
+        <button type="button" disabled={!dirty || saving} onClick={() => setDiscarding(true)}>破棄</button>
+        {message && <span role="status">{message}</span>}
+      </div>}
+      <div className="mdk-bar-group mdk-bar-end">
+        {props.wheelTextSize && textSize !== prefRanges.textSize.initial && <button type="button" title="Ctrl+ホイールで変えた文字サイズを標準に戻す" onClick={() => stepPref("textSize", 0)}>文字 {textSize}px ✕</button>}
+        {(mode === "view" || mode === "rich") && <label className="mdk-width" title="本文の横幅。右端で画面いっぱい">横幅
+          <input type="range" min={prefRanges.pageWidth.min} max={prefRanges.pageWidth.max} step={prefRanges.pageWidth.step} value={pageWidth} aria-valuetext={`${pageWidth}%`} onChange={(e) => setPageWidth(Number(e.target.value))} />
+          <output>{pageWidth}%</output></label>}
+        <div className="mdk-bar-group" role="group" aria-label="記法の変換">
+          <button type="button" onClick={() => void copyAs("redmine")}>Redmine 記法でコピー</button>
+          <button type="button" onClick={() => void copyAs("textile")}>Textile でコピー</button>
+          <button type="button" onClick={() => { currentText(); setConverting(true); }}>変換…</button>
+        </div>
+      </div>
     </div>
     {converting && <ConvertDialog text={live.current ? draftSaveText(live.current) : value} host={host} onClose={() => setConverting(false)} />}
-    {editable && <div className="mdk-savebar" role="group" aria-label="保存と下書き">
-      <span role="status">{dirty || draft?.conflict ? "●未保存" : "保存済み"}{saving ? "・保存中…" : ""}</span>
-      <button type="button" disabled={!dirty || saving} onClick={() => void save()}>保存</button>
-      <button type="button" disabled={!dirty || saving} onClick={() => setDiscarding(true)}>破棄</button>
-      {message && <span role="status">{message}</span>}
-    </div>}
     {draft?.conflict && <div className="mdk-message" role="alert">
       <span>ほかで書き換えられています（外で書き換えられました）。</span>
       <button type="button" disabled={saving} onClick={() => void reload()}>読み直す（自分の変更を捨てる）</button>

@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webFrame } = require('electron');
 // チャンネルや任意の invoke を画面へ公開しない。
 contextBridge.exposeInMainWorld('mdkitNative', {
   openFileDialog: () => ipcRenderer.invoke('mdkit:open-file'),
@@ -8,6 +8,9 @@ contextBridge.exposeInMainWorld('mdkitNative', {
   writeText: (path, bytes, expectedSha256) => ipcRenderer.invoke('mdkit:write', path, bytes, expectedSha256),
   createFile: (folder, name, bytes) => ipcRenderer.invoke('mdkit:create', folder, name, bytes),
   openExternal: (url) => ipcRenderer.invoke('mdkit:external', url),
+  setZoom: (factor) => { if (Number.isFinite(factor)) webFrame.setZoomFactor(Math.max(0.5, Math.min(3, factor))); },
+  setTheme: (source) => ipcRenderer.invoke('mdkit:theme', source),
+  paste: () => ipcRenderer.invoke('mdkit:paste'),
   initialFile: () => ipcRenderer.invoke('mdkit:initial'),
   allowImage: (path) => ipcRenderer.invoke('mdkit:image', path),
   onOpenFile: (cb) => {

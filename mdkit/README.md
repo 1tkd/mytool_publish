@@ -76,3 +76,7 @@ Electron は 45.8.2、packager は 20.3.1。`npm run package` が `../dist` を 
 contextIsolation / sandbox / webSecurity は有効、Node は画面に渡さず、権限要求・画面遷移・webview を断る。開発者ツールのメニューは開発時だけ出す。
 
 ライセンスは MIT（このフォルダの `LICENSE`）。使っている部品（React、Mermaid、Milkdown、CodeMirror、Electron など）も MIT か同等の緩いライセンス。個人のパス・鍵・設定や、開発用の node_modules / dist / electron/app / electron/out は写さない。
+
+## テーマを足す
+
+`app/themes.ts` の `themes` に 1 件足す。`id`・`name`・`dark`（明暗）・`colors` を書けば、設定画面の一覧に出る。

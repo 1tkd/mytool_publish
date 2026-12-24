@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Maximize2 } from "lucide-react";
 
 
@@ -78,10 +78,18 @@ async function renderDiagram(code: string, dark: boolean): Promise<string> {
   }
 }
 
+const isDark = () => document.documentElement.classList.contains("dark");
+function watchDark(run: () => void): () => void {
+  const observer = new MutationObserver(run);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  return () => observer.disconnect();
+}
+
 type Drawn = { code: string; dark: boolean; url: string } | { code: string; dark: boolean; error: string };
 
 export function MermaidBlock({ code, onZoom, allowed }: { code: string; onZoom: (url: string) => void; allowed: boolean }) {
-  const dark = document.documentElement.classList.contains("dark");
+  // テーマを替えたら図も描き直す。直接編集の中の図は別の React の根なので、上から渡さず自分で見る。
+  const dark = useSyncExternalStore(watchDark, isDark, () => false);
   const [drawn, setDrawn] = useState<Drawn | null>(null);
   useEffect(() => {
     if (!allowed) return;

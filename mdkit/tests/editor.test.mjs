@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Editor, defaultValueCtx, editorStateCtx, editorViewCtx, serializerCtx } from "@milkdown/kit/core";
 import { commonmark, toggleStrongCommand, setLinkCommand, insertImageCommand, wrapInHeadingCommand, createCodeBlockCommand } from "@milkdown/kit/preset/commonmark";
-import { gfm, insertTableCommand, addRowBeforeCommand, addRowAfterCommand, addColBeforeCommand, addColAfterCommand, selectRowCommand, selectColCommand, selectTableCommand, deleteSelectedCellsCommand, toggleTaskListCommand } from "@milkdown/kit/preset/gfm";
+import { gfm, insertTableCommand, selectRowCommand, toggleTaskListCommand } from "@milkdown/kit/preset/gfm";
 import { history, undoCommand, redoCommand } from "@milkdown/kit/plugin/history";
 import { callCommand } from "@milkdown/kit/utils";
 import { TextSelection } from "@milkdown/kit/prose/state";
-import { selectedRect } from "@milkdown/kit/prose/tables";
-import { addRowAbove, deleteTablePart } from "../src/react/tableCommands.ts";
+import { CellSelection } from "@milkdown/kit/prose/tables";
+import { editTable, tablePreviewDecorations } from "../src/react/tableCommands.ts";
 import { configureRichMarkdown, matterNodes } from "../src/react/richMarkdown.ts";
 import { clearDraft, draftCount, draftSaveText, getDraft, resumeDraft, setDraft } from "../src/react/drafts.ts";
 import { sha256 } from "../src/core/text.ts";
@@ -15,6 +15,9 @@ import { preserveUnchanged } from "../src/core/preserve.ts";
 import { destinationOf, followLink } from "../src/react/links.ts";
 import { richHeadings } from "../src/react/richHeadings.ts";
 import { stringLength } from "../src/core/markdown.ts";
+import { prefOf } from "../src/react/prefs.ts";
+import { themeOf, themes } from "../app/themes.ts";
+import { closeEmptyGap, gapFrom, gapPositions, openGap, richGaps } from "../src/react/richGaps.ts";
 
 async function fixture(text) {
   const editor = await Editor.make().enableView(false).config((ctx) => { ctx.set(defaultValueCtx, text); configureRichMarkdown(ctx); })
@@ -29,6 +32,8 @@ async function fixture(text) {
   return { editor, view, ctx, run: (command, payload) => editor.action(callCommand(command.key, payload)),
     text: () => ctx.get(serializerCtx)(view.state.doc) };
 }
+
+const edit = (f, kind) => f.view.dispatch(editTable(f.view.state, kind));
 
 test("見出し ID は DOM を触らない装飾で更新し、重複番号も表示と合わせる", async () => {
   const f = await fixture("# 同じ見出し\n\n## 同じ見出し\n");
@@ -74,15 +79,13 @@ test("7.25 の表コマンドで 3×3・上下左右への追加・行列と表�
   try {
     assert.equal(f.run(insertTableCommand, { row: 3, col: 3 }), true);
     assert.equal(table().childCount, 3); assert.equal(table().firstChild.childCount, 3);
-    f.editor.action(addRowAbove);
-    assert.equal(f.run(addRowAfterCommand), true);
-    for (const cmd of [addColBeforeCommand, addColAfterCommand]) assert.equal(f.run(cmd), true);
+    for (const kind of ["row-above", "row-below", "col-left", "col-right"]) edit(f, kind);
     assert.equal(table().childCount, 5); assert.equal(table().firstChild.childCount, 5);
-    f.editor.action((ctx) => deleteTablePart(ctx, "row"));
+    edit(f, "delete-row");
     assert.equal(table().childCount, 4);
-    f.run(selectColCommand, { index: selectedRect(f.view.state).left }); f.run(deleteSelectedCellsCommand);
+    edit(f, "delete-col");
     assert.equal(table().firstChild.childCount, 4);
-    f.run(selectTableCommand); f.run(deleteSelectedCellsCommand);
+    edit(f, "delete-table");
     assert.equal(table(), undefined);
   } finally { await f.editor.destroy(); }
 });
@@ -110,12 +113,12 @@ test("見出し行の上への追加と見出し行の削除で、元のセル�
   const rows = () => f.view.state.doc.firstChild;
   try {
     f.view.dispatch(f.view.state.tr.setSelection(TextSelection.create(f.view.state.doc, 4)));
-    f.editor.action(addRowAbove);
+    edit(f, "row-above");
     assert.equal(rows().childCount, 4);
     assert.equal(rows().child(0).textContent, "");
     assert.equal(rows().child(1).textContent, "題A題B");
     f.run(selectRowCommand, { index: 0 });
-    f.editor.action((ctx) => deleteTablePart(ctx, "row"));
+    edit(f, "delete-row");
     assert.equal(rows().childCount, 3);
     assert.equal(rows().child(0).textContent, "題A題B");
     assert.equal(rows().child(1).textContent, "本文A本文B");
@@ -158,4 +161,96 @@ test("表示と直接編集で共有するリンクが fragment・web・relative
   assert.ok(notices.some((n) => n[1] === "https://example.test/"));
   assert.ok(notices.some((n) => n[1] === "javascript:bad()"));
   assert.match(destinationOf("file:///秘密"), /開きません/);
+});
+
+const TABLE = "| A | B |\n| --- | --- |\n| 1 | 2 |\n";
+const withGaps = async (text) => {
+  const f = await fixture(text);
+  f.view.state = f.view.state.reconfigure({ plugins: [...f.view.state.plugins, richGaps()] });
+  return f;
+};
+
+test("仮の行は、段落の無い端と塊の間にだけ出す", async () => {
+  for (const [text, count] of [[TABLE, 2], [`前\n\n${TABLE}`, 1], [`${TABLE}\n## 次\n`, 1], [`${TABLE}\n\`\`\`js\nx\n\`\`\`\n`, 3], ["本文\n", 0], [`---\na: 1\n---\n\n${TABLE}`, 2]]) {
+    const f = await withGaps(text);
+    try { assert.equal(gapPositions(f.view.state.doc).length, count, text); } finally { await f.editor.destroy(); }
+  }
+});
+
+test("表の前後の仮の行に書けて、書かずに離れれば元の文書に戻る", async () => {
+  const f = await withGaps(TABLE);
+  try {
+    const original = f.text();
+    const end = () => f.view.state.doc.content.size;
+    f.view.dispatch(openGap(f.view.state, 0));
+    assert.equal(f.view.state.doc.firstChild.type.name, "paragraph");
+    // 表の中へ戻る
+    f.view.dispatch(f.view.state.tr.setSelection(TextSelection.near(f.view.state.doc.resolve(6))));
+    assert.equal(f.text(), original);
+    f.view.dispatch(openGap(f.view.state, 0));
+    f.view.dispatch(closeEmptyGap(f.view.state));
+    assert.equal(f.text(), original);
+    f.view.dispatch(openGap(f.view.state, end()));
+    f.view.dispatch(f.view.state.tr.insertText("続き"));
+    assert.equal(closeEmptyGap(f.view.state), null);
+    f.view.dispatch(f.view.state.tr.setSelection(TextSelection.near(f.view.state.doc.resolve(3))));
+    assert.equal(f.text(), `${original}\n続き\n`);
+  } finally { await f.editor.destroy(); }
+});
+
+test("上下キーは、どの列でも端の行からだけ外へ出る", async () => {
+  const f = await withGaps(TABLE);
+  try {
+    const at = (value) => {
+      let found; f.view.state.doc.descendants((node, pos) => { if (node.isText && node.text === value) found = pos; });
+      f.view.dispatch(f.view.state.tr.setSelection(TextSelection.create(f.view.state.doc, found)));
+    };
+    at("A"); assert.equal(gapFrom(f.view.state, "up"), 0); assert.equal(gapFrom(f.view.state, "down"), null);
+    at("2"); assert.equal(gapFrom(f.view.state, "down"), f.view.state.doc.content.size); assert.equal(gapFrom(f.view.state, "up"), null);
+  } finally { await f.editor.destroy(); }
+});
+
+test("見た目の好みは、覚えた値が無い・壊れていれば既定、範囲の外は端に寄せる", () => {
+  for (const [name, raw, value] of [["pageWidth", null, 100], ["pageWidth", "", 100], ["zoom", "x", 100], ["pageWidth", "65", 65], ["textSize", "5", 10], ["zoom", "900", 300]]) assert.equal(prefOf(name, raw), value);
+});
+
+test("テーマはどれも同じ色の名前を持ち、無い ID は OS の明暗に合わせる", () => {
+  for (const theme of themes) assert.deepEqual(Object.keys(theme.colors).sort(), Object.keys(themes[0].colors).sort());
+  assert.equal(themeOf("dark", false).id, "dark"); assert.equal(themeOf("無い", true).dark, true); assert.equal(themeOf(null, false).dark, false);
+});
+
+test("複数の行・列を選んで削除でき、赤い見本は実際に消える所と同じ", async () => {
+  const f = await fixture("| A | B | C |\n| --- | :-: | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\n| 7 | 8 | 9 |\n");
+  const cell = (value) => { let found; f.view.state.doc.descendants((node, pos) => { if (/^table_(cell|header)$/.test(node.type.name) && node.textContent === value) found = pos; }); return found; };
+  const pick = (from, to) => f.view.dispatch(f.view.state.tr.setSelection(CellSelection.create(f.view.state.doc, cell(from), cell(to))));
+  const red = (kind) => tablePreviewDecorations(f.view.state, kind).find().map(({ from }) => f.view.state.doc.nodeAt(from).textContent);
+  try {
+    pick("4", "7");
+    assert.deepEqual(red("delete-row"), ["4", "5", "6", "7", "8", "9"]);
+    edit(f, "delete-row");
+    assert.deepEqual(f.view.state.doc.textBetween(0, f.view.state.doc.content.size, "|").split("|").filter(Boolean), ["A", "B", "C", "1", "2", "3"]);
+    f.run(undoCommand);
+    pick("2", "6");
+    assert.deepEqual(red("delete-col"), ["B", "C", "2", "3", "5", "6", "8", "9"]);
+    edit(f, "delete-col");
+    assert.equal(f.view.state.doc.firstChild.firstChild.childCount, 1);
+    // 残りが見出しだけになる削除は、表ごと消えることを見本でも見せる。
+    pick("1", "7");
+    assert.equal(red("delete-row").length, 4);
+    edit(f, "delete-row");
+    assert.equal(f.view.state.doc.firstChild.type.name, "paragraph");
+  } finally { await f.editor.destroy(); }
+});
+
+test("行・列の追加は、列の揃えを保ち、足したセルへ入る", async () => {
+  const f = await fixture("| A | B |\n| --- | :-: |\n| 1 | 2 |\n");
+  try {
+    f.view.dispatch(f.view.state.tr.setSelection(TextSelection.create(f.view.state.doc, 4)));
+    edit(f, "row-below"); f.view.dispatch(f.view.state.tr.insertText("新"));
+    const table = f.view.state.doc.firstChild;
+    assert.equal(table.child(1).textContent, "新"); assert.equal(table.child(1).child(1).attrs.alignment, "center");
+    edit(f, "col-right"); f.view.dispatch(f.view.state.tr.insertText("列"));
+    assert.equal(f.view.state.doc.firstChild.child(1).child(1).textContent, "列");
+    assert.match(f.text(), /\n\| -+ \| -+ \| :-+: \|\n/);
+  } finally { await f.editor.destroy(); }
 });

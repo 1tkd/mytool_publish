@@ -6,6 +6,12 @@ export interface MdkitNative {
   writeText(path: string, bytes: Uint8Array, expectedSha256: string): Promise<{ ok: boolean; conflict?: boolean }>;
   createFile(folder: string, name: string, bytes: Uint8Array): Promise<string>;
   openExternal(url: string): Promise<void>;
+  /** 画面全体の倍率（1 = 100%）。 */
+  setZoom(factor: number): void;
+  /** 窓の枠とメニューの明暗。 */
+  setTheme(source: "system" | "light" | "dark"): Promise<void>;
+  /** 今の編集欄へ貼り付ける。画面にクリップボードの中身を読む許可は渡さない。 */
+  paste(): Promise<void>;
   initialFile(): Promise<string | null>;
   onOpenFile(cb: (path: string) => void): () => void;
   /** null は文書を替えたときに画像の許可を捨てる。URL は主プロセスが発行する。 */

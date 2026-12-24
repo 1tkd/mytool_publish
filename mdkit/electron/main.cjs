@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, protocol, ipcMain, dialog, shell, session } = require('electron');
+const { app, BrowserWindow, Menu, protocol, ipcMain, dialog, shell, session, nativeTheme } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
@@ -31,6 +31,8 @@ function handlers() {
   on('write', files.writeText);
   on('create', files.createFile);
   on('initial', () => { const result = initial; initial = null; return result; });
+  on('theme', (source) => { if (['system', 'light', 'dark'].includes(source)) nativeTheme.themeSource = source; });
+  on('paste', () => { win.webContents.paste(); });
   on('external', async (url) => {
     if (typeof url !== 'string' || !/^https?:\/\//i.test(url) || !['http:', 'https:'].includes(new URL(url).protocol)) throw new Error('http / https だけ開けます');
     await shell.openExternal(url);
@@ -57,8 +59,18 @@ async function createWindow() {
       message: '未保存の変更があります。変更を捨てて閉じますか。', buttons: ['戻る', '変更を捨てて閉じる'], defaultId: 0, cancelId: 0 });
     if (choice === 1) event.preventDefault();
   });
+  // 直接編集は画面が自分のメニューを出す。それ以外（ソース・入力欄・表示の選択）には、Electron が出さない基本のメニューを出す。
+  win.webContents.on('context-menu', (_event, params) => {
+    const items = [];
+    if (params.isEditable && params.selectionText) items.push({ label: '切り取り', role: 'cut' });
+    if (params.selectionText) items.push({ label: 'コピー', role: 'copy' });
+    if (params.isEditable) items.push({ label: '貼り付け', role: 'paste' });
+    if (params.isEditable || params.selectionText) items.push({ label: 'すべて選択', role: 'selectAll' });
+    if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
+  });
   win.on('closed', () => { win = null; images.clear(); imageGeneration++; });
-  const view = [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'togglefullscreen' }];
+  // ズームは画面が倍率を覚えて変える（Ctrl+ホイール・Ctrl +/-/0）。ここの role に任せると、設定画面の値とずれる。
+  const view = [{ role: 'togglefullscreen' }];
   if (!app.isPackaged) view.push({ role: 'toggleDevTools' });
   Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: '編集', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] }, { label: '表示', submenu: view }]));
   await win.loadURL('mdkit://app/index.html');

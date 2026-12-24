@@ -5,9 +5,16 @@
 .mdk-workspace button:disabled { opacity: .4; cursor: default; }
 .mdk-workspace button:hover:enabled { background: var(--accent, #eaeef2); }
 .mdk-message { background: var(--muted, #f1f3f5); }
+.mdk-bar-group { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem; }
+.mdk-bar-end { margin-left: auto; justify-content: flex-end; column-gap: 1.25rem; }
+.mdk-width { display: inline-flex; align-items: center; gap: .4rem; white-space: nowrap; }
+.mdk-width input { width: 7rem; }
+.mdk-width output { min-width: 2.6em; text-align: right; font-variant-numeric: tabular-nums; }
+.mdk-message > span:first-child { flex: 1; }
 .mdk-toolbar { gap: .1rem; }
 .mdk-tool { display: inline-flex; align-items: center; justify-content: center; width: 1.9rem; height: 1.9rem; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
-.mdk-tool svg { width: 1rem; height: 1rem; }
+.mdk-tool svg { width: 90%; height: 90%; flex-shrink: 0; }
+.mdk-tool-group { display: flex; flex-wrap: wrap; margin-left: auto; }
 .mdk-toolbar select, .mdk-insert-form input { border: 1px solid var(--border, #d8dee4); border-radius: 4px; background: var(--background, #fff); padding: .25rem; min-width: 0; }
 .mdk-insert-form input { flex: 1; }
 .mdk-split { display: grid; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
@@ -17,19 +24,29 @@
 .mdk-preview-scroll, .mdk-rich-scroll { min-height: 0; min-width: 0; flex: 1; overflow: auto; outline: none; }
 .mdk-rich-scroll { display: flex; flex-direction: column; }
 .mdk-rich-scroll > div, .mdk-rich-scroll .milkdown { display: flex; flex: 1; flex-direction: column; }
-.mdk-article, .mdk-prose { padding: 1rem 1.5rem; max-width: 54rem; margin: 0 auto; }
+/* 幅は利用者が % で決める。狭い欄（スマホ・プレビュー）では細くなり過ぎないよう下限を置く。 */
+.mdk-article, .mdk-prose { box-sizing: border-box; font-size: var(--mdk-text-size, 1rem); padding: 1rem 1.5rem; max-width: max(min(100%, 24rem), var(--mdk-page-width, 100%)); margin: 0 auto; }
 .mdk-prose { flex: 1; box-sizing: border-box; width: 100%; outline: none; white-space: pre-wrap; }
 .mdk-prose .mdk-table, .mdk-prose .tableWrapper { overflow-x: auto; }
-.mdk-prose table { table-layout: fixed; width: max-content; min-width: 100%; }
-.mdk-prose th, .mdk-prose td { position: relative; min-width: 6em; }
+/* 表の幅と折り返しは表示モードと同じ（markdown.css）。編集用に別の幅を持たせると、切り替えで形が変わる。 */
+.mdk-prose th, .mdk-prose td { position: relative; }
+.mdk-prose th > p:last-child, .mdk-prose td > p:last-child { margin-bottom: 0; }
 .mdk-prose .selectedCell::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: var(--accent, #cce5ff); opacity: .65; }
 .mdk-prose .ProseMirror-selectednode { outline: 2px solid var(--ring, #0969da); }
 .mdk-prose li[data-item-type="task"] { list-style: none; }
 .mdk-prose li[data-checked="true"] { color: var(--muted-foreground, #57606a); }
 .mdk-prose [data-type="html"] { font-family: ui-monospace, monospace; background: var(--muted, #f1f3f5); }
+/* 前の塊の下の余白をそのまま押せる行にする。後ろの塊に重ねると、押しても隣の表に入る。 */
+.mdk-gap { position: relative; z-index: 1; height: .95rem; margin: -.95rem 0 0; cursor: text; user-select: none; color: var(--muted-foreground, #57606a); font-size: .8rem; }
+.mdk-gap::before { content: ""; position: absolute; inset: 50% 0 auto; border-top: 1px dashed currentColor; opacity: 0; }
+.mdk-gap:hover::before { opacity: .7; }
+.mdk-gap-edge { height: auto; margin: .25rem 0; padding: .2rem .4rem; border: 1px dashed transparent; border-radius: 4px; }
+.mdk-gap-edge::before { content: attr(data-label); position: static; border: 0; opacity: .55; }
+.mdk-gap-edge:hover { border-color: var(--border, #d8dee4); }
+.mdk-prose[contenteditable="false"] .mdk-gap { display: none; }
 .mdk-code-block { margin-bottom: 1em; }
 .mdk-source-editor { min-width: 0; min-height: 0; height: 100%; flex: 1; overflow: hidden; }
-.mdk-source-editor .cm-editor { height: 100%; color: var(--foreground, #1f2328); background: var(--background, #fff); font-size: .85rem; }
+.mdk-source-editor .cm-editor { height: 100%; color: var(--foreground, #1f2328); background: var(--background, #fff); font-size: calc(var(--mdk-text-size, 1rem) * .85); }
 .mdk-source-editor .cm-scroller { overflow: auto; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; line-height: 1.65; }
 .mdk-source-editor .cm-content { padding: .75rem 0; caret-color: var(--foreground, #1f2328); }
 .mdk-source-editor .cm-cursor { border-left-color: var(--foreground, #1f2328); }
@@ -37,12 +54,31 @@
 .mdk-source-editor .cm-selectionBackground, .mdk-source-editor .cm-focused .cm-selectionBackground { background: var(--accent, #cce5ff); }
 .mdk-source-editor .cm-panels { color: var(--foreground, #1f2328); background: var(--muted, #f1f3f5); }
 .mdk-source-editor .cm-textfield, .mdk-source-editor .cm-button { color: var(--foreground, #1f2328); background: var(--background, #fff); border: 1px solid var(--border, #d8dee4); }
-.mdk-convert { width: min(72rem, 92vw); max-height: 88vh; padding: 0; border: 1px solid var(--border, #d8dee4); border-radius: 8px; color: var(--foreground, #1f2328); background: var(--background, #fff); }
+.mdk-convert { margin: auto; width: min(80rem, 94vw); max-height: 90vh; padding: 0; border: 1px solid var(--border, #d8dee4); border-radius: 8px; color: var(--foreground, #1f2328); background: var(--background, #fff); overflow: hidden; }
+.mdk-convert[open] { display: flex; flex-direction: column; }
 .mdk-convert::backdrop { background: #0007; }
-.mdk-convert-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; padding: 1rem; }
+.mdk-convert-head, .mdk-convert-foot { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-shrink: 0; padding: .6rem 1rem; }
+.mdk-convert-head { border-bottom: 1px solid var(--border, #d8dee4); }
+.mdk-convert-foot { border-top: 1px solid var(--border, #d8dee4); }
+.mdk-convert-foot [role="status"] { flex: 1; text-align: right; }
+.mdk-convert-columns { display: grid; flex: 1; min-height: 0; overflow: auto; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; padding: 1rem; }
 .mdk-convert-column { display: flex; flex-direction: column; gap: .6rem; min-width: 0; }
-.mdk-convert-text { display: flex; flex-direction: column; gap: .3rem; }
-.mdk-convert textarea { width: 100%; min-height: 16rem; box-sizing: border-box; resize: vertical; font: .85rem/1.6 ui-monospace, Consolas, monospace; }
+.mdk-convert-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.mdk-convert textarea { width: 100%; min-height: min(24rem, 45vh); box-sizing: border-box; resize: vertical; font: .85rem/1.6 ui-monospace, Consolas, monospace; }
 .mdk-convert textarea, .mdk-convert select { color: inherit; background: var(--background, #fff); border: 1px solid var(--border, #d8dee4); border-radius: 4px; padding: .3rem; }
-.mdk-convert button { color: inherit; background: var(--background, #fff); border: 1px solid var(--border, #d8dee4); border-radius: 4px; padding: .25rem .6rem; cursor: pointer; }
-.mdk-convert-preview { border-top: 1px solid var(--border, #d8dee4); padding: .75rem; max-height: 24rem; overflow: auto; }
+.mdk-convert button { color: inherit; background: var(--background, #fff); border: 1px solid var(--border, #d8dee4); border-radius: 4px; padding: .25rem .8rem; cursor: pointer; }
+.mdk-convert .mdk-primary { font-weight: 600; background: var(--accent, #eaeef2); }
+.mdk-convert-preview, .mdk-convert-warnings { grid-column: 1 / -1; min-width: 0; }
+.mdk-convert-preview { border: 1px solid var(--border, #d8dee4); border-radius: 4px; padding: .75rem; min-height: 14rem; max-height: 24rem; overflow: auto; }
+.mdk-convert-warnings ul { margin: .4rem 0 0; padding-left: 1.4rem; }
+/* 押す前の見本。追加は青い仮の行・列、削除は消える所を赤く。 */
+.mdk-prose .mdk-table-add { background: color-mix(in srgb, var(--mdk-add, #0969da) 28%, transparent); outline: 2px solid var(--mdk-add, #0969da); outline-offset: -2px; }
+.mdk-prose .mdk-table-remove { background: color-mix(in srgb, var(--mdk-remove, #d1242f) 28%, transparent); outline: 1px solid var(--mdk-remove, #d1242f); outline-offset: -1px; }
+.mdk-menu { position: fixed; z-index: 1000; min-width: 14rem; max-height: calc(100vh - 8px); overflow-y: auto; padding: .25rem 0; border: 1px solid var(--border, #d8dee4); border-radius: 8px; color: var(--foreground, #1f2328); background: var(--background, #fff); box-shadow: 0 8px 24px #0004; font: .85rem/1.4 system-ui, sans-serif; outline: none; }
+.mdk-menu-section + .mdk-menu-section { margin-top: .25rem; padding-top: .25rem; border-top: 1px solid var(--border, #d8dee4); }
+.mdk-menu button { display: flex; align-items: center; gap: .6rem; width: 100%; padding: .2rem .8rem .2rem .5rem; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; outline: none; }
+.mdk-menu button:focus { background: var(--accent, #eaeef2); }
+.mdk-menu .mdk-menu-danger { color: var(--mdk-remove, #d1242f); }
+.mdk-menu-icon { display: inline-flex; width: 1.4rem; height: 1.4rem; flex-shrink: 0; }
+.mdk-menu-icon svg { width: 100%; height: 100%; }
+.mdk-menu kbd { margin-left: auto; padding-left: 1.5rem; color: var(--muted-foreground, #57606a); font: inherit; font-size: .9em; }

@@ -22,7 +22,7 @@ export function electronHost(api: MdkitNative, events: AppEvents): AppHost {
   };
   const host: AppHost = {
     native: true, fallback: false, root: null, creationFolder: null,
-    diagrams: inlineScriptsBlocked(), notify: events.notify, open: events.open,
+    diagrams: inlineScriptsBlocked(), notify: events.notify, open: events.open, paste: () => api.paste(),
     async openExternal(url) { if (!/^https?:\/\//i.test(url)) throw new Error("http / https だけ開けます"); await api.openExternal(url); },
     async openFileDialog() { const path = await api.openFileDialog(); if (!path) return null; const loaded = await host.read(path); folderRoot(parentPath(path)); return loaded; },
     async openFolderDialog() { const folder = await api.openFolderDialog(); if (!folder) return false; folderRoot(folder); return true; },

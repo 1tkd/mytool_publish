@@ -37,10 +37,11 @@ test("Electron の殻は窓を隔離し、dist の外と未登録の画像を配
     realpath: async (value) => path.resolve(value), stat: async () => ({ isFile: () => true }),
     readFile: async () => new TextEncoder().encode("画面の資産"), readdir: async () => [],
   };
+  const nativeTheme = { themeSource: "system" };
   const electron = { app, BrowserWindow: Window,
     Menu: { buildFromTemplate: (value) => value, setApplicationMenu() {} },
     protocol: { registerSchemesAsPrivileged: (value) => { schemes = value; }, handle: (scheme, fn) => handlers.set(scheme, fn) },
-    ipcMain: { handle: (name, fn) => ipc.set(name, fn) }, dialog: {},
+    ipcMain: { handle: (name, fn) => ipc.set(name, fn) }, dialog: {}, nativeTheme,
     shell: { openExternal: async (url) => external.push(url) },
     session: { defaultSession: { setPermissionRequestHandler: (fn) => { requested = fn; }, setPermissionCheckHandler: (fn) => { checked = fn; } } },
   };
@@ -69,6 +70,8 @@ test("Electron の殻は窓を隔離し、dist の外と未登録の画像を配
   const event = { sender: window.webContents, senderFrame: window.webContents.mainFrame };
   await ipc.get("mdkit:external")(event, "https://example.test");
   await assert.rejects(ipc.get("mdkit:external")(event, "file:///private"));
+  await ipc.get("mdkit:theme")(event, "dark"); assert.equal(nativeTheme.themeSource, "dark");
+  await ipc.get("mdkit:theme")(event, "x"); assert.equal(nativeTheme.themeSource, "dark");
   assert.deepEqual(external, ["https://example.test"]);
   await assert.rejects(ipc.get("mdkit:initial")({ sender: {}, senderFrame: { url: "https://example.test" } }));
   const image = handlers.get("mdkit-file");
