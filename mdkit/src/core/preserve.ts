@@ -1,3 +1,4 @@
+import { isExtension } from "./tableExtension.ts";
 import { parse as parseMarkdown, stringify, visitCells } from "./markdown.ts";
 
 /** 直接編集はセルの改行を `<br>` に揃えて書く。綴り（`<br />`）だけの違いを、触った印と数えない。 */
@@ -11,7 +12,7 @@ function blocks(text: string) {
   return parse(text).children.map((node) => {
     const start = node.position!.start.offset!;
     const end = node.position!.end.offset!;
-    return { start, end, raw: text.slice(start, end), key: stringify({ type: "root", children: [node] }) };
+    return { start, end, type: node.type, raw: text.slice(start, end), key: stringify({ type: "root", children: [node] }) };
   });
 }
 
@@ -49,7 +50,7 @@ export function preserveUnchanged(original: string, edited: string): string {
     } else {
       const previous = matched.get(j - 1);
       result += i !== undefined && previous !== undefined && i === previous + 1
-        ? original.slice(a[previous].end, a[i].start) : "\n\n";
+        ? original.slice(a[previous].end, a[i].start) : b[j - 1].type === "table" && isExtension(b[j].raw) ? "\n" : "\n\n";
     }
     result += i !== undefined ? a[i].raw : b[j].raw;
   }

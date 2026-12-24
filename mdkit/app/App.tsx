@@ -180,6 +180,13 @@ export function App() {
     // エディタはキーを外へ流さないので、先に受ける。
     const key = (event: KeyboardEvent) => {
       const at = event.target instanceof Element ? event.target : null;
+      // 本文の外（メニューや左の欄）にいるときの検索と保存。中にいるときは本文の側が受ける。
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && /^[fhs]$/i.test(event.key) && !event.isComposing && !at?.closest(".mdk-workspace") && !blocked()) {
+        event.preventDefault();
+        const pressed = event.key.toLowerCase();
+        if (pressed === "s") workspace.current?.save(); else workspace.current?.openFind(pressed === "h");
+        return;
+      }
       const direction = stepOfKey(event, !!at?.closest("input, textarea, select, [contenteditable=true]"));
       if (direction === null || blocked()) return;
       event.preventDefault(); event.stopPropagation(); void go.current(direction);
@@ -245,6 +252,12 @@ export function App() {
         { title: "最近", items: host.native ? [{ label: "最近のファイル", items: recent("file") }, { label: "最近のフォルダ", items: recent("folder") }, { label: "最近の一覧を消す", disabled: !list.length, run: clearRecent }] : [] },
       ];
     } },
+    { label: "編集", sections: () => [
+      { title: "検索", items: [
+        { label: "検索…", hint: "Ctrl+F", disabled: !doc || diff, run: () => workspace.current?.openFind(false) },
+        { label: "置換…", hint: "Ctrl+H", disabled: !doc || fixed, run: () => workspace.current?.openFind(true) },
+      ] },
+    ] },
     { label: "変換", sections: () => [
       { title: "コピー", items: [
         { label: "Redmine 記法でコピー", disabled: !doc || diff, run: () => workspace.current?.copyAs("redmine") },

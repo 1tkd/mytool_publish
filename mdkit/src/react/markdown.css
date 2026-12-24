@@ -262,19 +262,6 @@
   height: auto;
   margin: 0 auto;
 }
-.md-body .mdk-mermaid-zoom {
-  position: absolute;
-  top: 0.4em;
-  right: 0.4em;
-  width: 1em;
-  height: 1em;
-  color: var(--muted-foreground, #57606a);
-  opacity: 0;
-}
-.md-body .mdk-mermaid-figure:hover .mdk-mermaid-zoom,
-.md-body .mdk-mermaid-figure:focus-visible .mdk-mermaid-zoom {
-  opacity: 1;
-}
 .md-body .mdk-mermaid-note {
   margin: 0 0 0.3em;
   color: var(--muted-foreground, #57606a);
@@ -314,3 +301,204 @@
 .mdk-zoom-close svg { width: 1rem; height: 1rem; }
 .mdk-zoom-scroll { min-height: 0; flex: 1; overflow: auto; padding: .75rem; touch-action: pan-x pan-y; }
 .mdk-zoom-scroll img { display: block; margin: auto; max-width: none; }
+
+/* 表の絞り込みと、列の決まり（選択肢・チェックボックス）。表示と直接編集で同じ見た目。 */
+.md-body .mdk-row-hidden {
+  display: none;
+}
+.md-body th,
+.md-body td {
+  position: relative;
+}
+/* 見出しの幅を変えないよう重ねて出す。いつも見せると、読むだけのときに目障りなので、表に乗せたときだけ。 */
+.md-body .mdk-filter-button {
+  position: absolute;
+  top: 0.2em;
+  right: 0.15em;
+  width: 1.5em;
+  height: 1.5em;
+  padding: 0;
+  border: 1px solid var(--border, #d8dee4);
+  border-radius: 4px;
+  background: var(--background, #fff);
+  color: inherit;
+  cursor: pointer;
+  opacity: 0;
+}
+.md-body .mdk-filter-button::before {
+  content: "";
+  position: absolute;
+  inset: 0.5em 0.35em auto;
+  border: 0.35em solid transparent;
+  border-top-color: currentColor;
+  border-bottom: 0;
+}
+.md-body th:hover .mdk-filter-button,
+.md-body .mdk-filter-button:focus-visible,
+.md-body .mdk-filter-button.mdk-filter-on {
+  opacity: 1;
+}
+@media (hover: none) {
+  .md-body .mdk-filter-button {
+    opacity: 0.6;
+  }
+}
+.md-body .mdk-filter-button.mdk-filter-on {
+  background: var(--mdk-add, #0969da);
+  color: #fff;
+}
+.md-body th:has(.mdk-filter-on) {
+  padding-right: 2em;
+}
+.md-body .mdk-filter-bar {
+  position: sticky;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: max-content;
+  margin-bottom: 0.3rem;
+  font-size: 0.8rem;
+  color: var(--muted-foreground, #57606a);
+  user-select: none;
+}
+.md-body .mdk-filter-bar[hidden] {
+  display: none;
+}
+.md-body .mdk-filter-bar button {
+  padding: 0.05rem 0.5rem;
+  border: 1px solid var(--border, #d8dee4);
+  border-radius: 4px;
+  background: var(--background, #fff);
+  color: var(--foreground, #1f2328);
+  font: inherit;
+  cursor: pointer;
+}
+.md-body td.mdk-cell-select {
+  padding-right: 1.9em;
+}
+.md-body .mdk-choose {
+  position: absolute;
+  top: 0.35em;
+  right: 0.3em;
+  width: 1.4em;
+  height: 1.4em;
+  padding: 0;
+  border: 1px solid var(--border, #d8dee4);
+  border-radius: 4px;
+  background: var(--background, #fff);
+  color: var(--muted-foreground, #57606a);
+}
+.md-body .mdk-choose::before {
+  content: "";
+  position: absolute;
+  inset: 0.48em 0.33em auto;
+  border: 0.3em solid transparent;
+  border-top-color: currentColor;
+  border-bottom: 0;
+}
+.md-body button.mdk-choose,
+.md-body button.mdk-check {
+  cursor: pointer;
+}
+.md-body td.mdk-cell-checkbox {
+  text-align: center;
+}
+.mdk-check {
+  position: relative;
+  display: inline-block;
+  box-sizing: border-box;
+  width: 1.1em;
+  height: 1.1em;
+  padding: 0;
+  border: 1.5px solid var(--muted-foreground, #57606a);
+  border-radius: 3px;
+  background: var(--background, #fff);
+  vertical-align: -0.15em;
+}
+/* 殻がボタン全体に決めた枠の色に負けないようにする。 */
+.md-body .mdk-check {
+  border-color: var(--muted-foreground, #57606a);
+}
+.md-body .mdk-check[aria-checked="true"],
+.mdk-check[data-on] {
+  border-color: var(--mdk-add, #0969da);
+  background: var(--mdk-add, #0969da);
+}
+.mdk-check[aria-checked="true"]::after,
+.mdk-check[data-on]::after {
+  content: "";
+  position: absolute;
+  left: 32%;
+  top: 8%;
+  width: 28%;
+  height: 58%;
+  border: solid #fff;
+  border-width: 0 0.14em 0.14em 0;
+  transform: rotate(45deg);
+}
+.mdk-check[aria-checked="mixed"]::after {
+  content: "";
+  position: absolute;
+  inset: 42% 20%;
+  background: currentColor;
+}
+/* 値の文字は残したまま見えなくする。消すと、読み上げとコピーで何の値か分からない。 */
+.md-body td[data-state="on"] > :is(p, .mdk-cell-text),
+.md-body td[data-state="off"] > :is(p, .mdk-cell-text) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  opacity: 0;
+}
+/* 変更を重ねているときは、何が何に変わったかを文字で見せる。 */
+.md-body td[data-state] > p:has(.mdk-add, .mdk-del) {
+  position: static;
+  width: auto;
+  height: auto;
+  opacity: 1;
+}
+.md-body td[data-state="bad"] > p {
+  display: inline-block;
+  margin: 0 0 0 0.3em;
+}
+.md-body td.mdk-cell-bad > :is(p, .mdk-cell-text) {
+  text-decoration: underline wavy var(--mdk-remove, #d1242f);
+  text-underline-offset: 0.2em;
+}
+.md-body td.mdk-cell-here,
+.md-body td.mdk-cell-checkbox:has(.mdk-find-now) {
+  outline: 2px solid var(--ring, #0969da);
+  outline-offset: -2px;
+}
+
+/* 値の条件で付ける色。薄く重ねるので、明るい画面でもダークでも文字の色はそのままで読める。 */
+.mdk-cell-color[data-color] {
+  background-color: color-mix(in srgb, var(--mdk-tint) 30%, transparent);
+}
+.mdk-cell-color[data-color="red"] { --mdk-tint: #f0443e; }
+.mdk-cell-color[data-color="orange"] { --mdk-tint: #f5871f; }
+.mdk-cell-color[data-color="yellow"] { --mdk-tint: #f2cc0c; }
+.mdk-cell-color[data-color="green"] { --mdk-tint: #2fb344; }
+.mdk-cell-color[data-color="blue"] { --mdk-tint: #2f81f7; }
+.mdk-cell-color[data-color="purple"] { --mdk-tint: #a259ff; }
+.mdk-cell-color[data-color="gray"] { --mdk-tint: #8b949e; }
+
+/* 検索で見つけた所 */
+.mdk-find {
+  background: color-mix(in srgb, #ffd33d 45%, transparent);
+  border-radius: 2px;
+}
+.mdk-find-now {
+  background: #ff9632;
+  color: #1f2328;
+}
+::highlight(mdk-find) {
+  background-color: color-mix(in srgb, #ffd33d 45%, transparent);
+}
+::highlight(mdk-find-now) {
+  background-color: #ff9632;
+  color: #1f2328;
+}

@@ -17,11 +17,14 @@ import { rehypeChanges } from "./viewChanges.ts";
 import { remarkCjkJoin, remarkDropFrontmatter } from "../core/cjk.ts";
 import { MermaidBlock } from "./mermaid.tsx";
 import { sanitizeSchema } from "./schema.ts";
+import { FiltersContext, MdCell, MdHead, MdRow, MdTable, rehypeTables } from "./viewTables.tsx";
+import { TableFilters } from "../core/tableFilter.ts";
 import { usePinchZoom } from "./usePinchZoom.ts";
 
 interface MdContextValue {
   host: MdHost;
   external: boolean;
+  hasSource: boolean;
   showExternal(): void;
   follow(href: string): void;
   zoom(url: string): void;
@@ -74,14 +77,6 @@ function MdImage({ node: _node, ...props }: ComponentProps<"img"> & ExtraProps) 
   return <SafeImage {...props} host={host} external={external} showExternal={showExternal} />;
 }
 
-function MdTable({ node: _node, ...props }: ComponentProps<"table"> & ExtraProps) {
-  return (
-    <div className="mdk-table">
-      <table {...props} />
-    </div>
-  );
-}
-
 // タスクリストの印は表示だけ（押せない。消毒が `disabled` を必須にしている）。readOnly は React の「onChange が無い」警告よけ。
 function MdInput({ node: _node, ...props }: ComponentProps<"input"> & ExtraProps) {
   return <input {...props} readOnly />;
@@ -97,13 +92,13 @@ function mermaidSource(node: ExtraProps["node"]): string | null {
 }
 
 function MdPre({ node, ...props }: ComponentProps<"pre"> & ExtraProps) {
-  const { zoom, host } = useMd();
+  const { zoom, host, hasSource } = useMd();
   const diagram = mermaidSource(node);
-  if (diagram !== null) return <div data-line={node?.position?.start.line}><MermaidBlock code={diagram} onZoom={zoom} allowed={host.diagrams} /></div>;
+  if (diagram !== null) return <div data-line={node?.position?.start.line}><MermaidBlock code={diagram} onZoom={zoom} allowed={host.diagrams} save={host.saveFile} hasSource={hasSource} before={typeof node?.properties.dataMdkBefore === "string" ? node.properties.dataMdkBefore : null} /></div>;
   return <pre {...props} />;
 }
 
-const COMPONENTS: Components = { a: MdLink, img: MdImage, table: MdTable, input: MdInput, pre: MdPre };
+const COMPONENTS: Components = { a: MdLink, img: MdImage, table: MdTable, tr: MdRow, th: MdHead, td: MdCell, input: MdInput, pre: MdPre };
 
 /** 図を大きく出す（本文の上に重ねる。スマホの窓の外へは出さない: 画面全体に重ねると Android の下のボタンに掛かる）。 */
 export function ZoomView({ url, onClose }: { url: string; onClose: () => void }) {
@@ -153,7 +148,7 @@ const REMARK: Options["remarkPlugins"] = [
 
 // 順序に意味がある: 生の HTML を構文木に直す → 見出しに ID を付ける → 消毒（ID に `user-content-` が付き、画面の変数を
 // 上書きする「DOM clobbering」を防ぐ）。
-const REHYPE: Options["rehypePlugins"] = [rehypeRaw, rehypeSlug, [rehypeSanitize, sanitizeSchema], rehypeComments, rehypeSourceLines];
+const REHYPE: Options["rehypePlugins"] = [rehypeRaw, rehypeSlug, [rehypeSanitize, sanitizeSchema], rehypeTables, rehypeComments, rehypeSourceLines];
 
 const TO_HAST: Options["remarkRehypeOptions"] = {
   // 脚注の ID の接頭辞は消毒が付ける（ここでも付けると `user-content-` が 2 重になる）。
@@ -197,19 +192,20 @@ class RenderGuard extends Component<{ fallback: (error: string) => ReactNode; ch
 
 
 /** 本文の外への操作は MdHost に渡す。見出しのスクロール枠は呼ぶ側が指定する。 */
-export function MarkdownView({ text, before = null, host, onHash }: { text: string; /** これと比べた変更を重ねて見せる。 */ before?: string | null; host: MdHost; onHash: (hash: string) => boolean }) {
+export function MarkdownView({ text, before = null, host, onHash, hasSource = false, filters }: { /** 表の絞り込み。省くと、この部品の中だけで覚える。 */ filters?: TableFilters; text: string; /** 隣にソースが出ているので、図の下にはソースを出さない。 */ hasSource?: boolean; /** これと比べた変更を重ねて見せる。 */ before?: string | null; host: MdHost; onHash: (hash: string) => boolean }) {
   const [external, setExternal] = useState(false);
   const [zoomed, setZoomed] = useState<string | null>(null);
   const closeZoom = useCallback(() => setZoomed(null), []);
   const follow = useCallback((href: string) => {
     followLink(href, host, onHash);
   }, [host, onHash]);
-  const context = useMemo<MdContextValue>(() => ({ host, external, showExternal: () => setExternal(true), follow, zoom: setZoomed }), [host, external, follow]);
-  return <MdContext.Provider value={context}>
+  const context = useMemo<MdContextValue>(() => ({ host, external, hasSource, showExternal: () => setExternal(true), follow, zoom: setZoomed }), [host, external, hasSource, follow]);
+  const [own] = useState(() => new TableFilters());
+  return <FiltersContext.Provider value={filters ?? own}><MdContext.Provider value={context}>
     {zoomed !== null && <ZoomView url={zoomed} onClose={closeZoom} />}
     <RenderGuard key={`${before === null}${text}`} fallback={(error) => <><p className="mdk-note">整形できませんでした（{error}）。素のテキストで出します。</p><pre className="mdk-source">{text}</pre></>}>
       <RenderedMarkdown text={text} before={before} />
     </RenderGuard>
-  </MdContext.Provider>;
+  </MdContext.Provider></FiltersContext.Provider>;
 }
 

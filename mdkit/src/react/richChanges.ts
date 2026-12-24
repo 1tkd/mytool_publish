@@ -3,7 +3,8 @@ import { Plugin, PluginKey, type EditorState } from "@milkdown/kit/prose/state";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
 import { commentText } from "../core/comments.ts";
 import { words } from "../core/diff.ts";
-import { diffUnits, type Op, type Token, type Unit } from "../core/treeDiff.ts";
+import { isDiagram } from "./diagramCaret.ts";
+import { DIAGRAM, diffUnits, type Op, type Token, type Unit } from "../core/treeDiff.ts";
 
 interface At { node: Node; from: number; to: number }
 
@@ -29,7 +30,7 @@ function unitsOf(parent: Node, start: number): Unit<At>[] {
     const ref = { node, from, to: from + node.nodeSize };
     // 仮の行など、まだ何も書いていない段落。
     if (node.type.name === "paragraph" && !node.content.size && parent.type.name === "doc") return;
-    const unit: Unit<At> = { key: keyOf(node), type: node.type.name + (node.attrs.level ?? ""), text: textOf(node), ref };
+    const unit: Unit<At> = { key: keyOf(node), type: isDiagram(node) ? DIAGRAM : node.type.name + (node.attrs.level ?? ""), text: textOf(node), ref };
     if (node.isTextblock) {
       const tokens: Token<At>[] = [];
       node.forEach((child, at) => {
@@ -53,6 +54,12 @@ function ghost(nodes: Node[], inline: boolean): HTMLElement {
   const inert = document.implementation.createHTMLDocument("");
   const box = inert.createElement(inline ? "del" : "div");
   box.append(DOMSerializer.fromSchema(nodes[0].type.schema).serializeFragment(Fragment.from(nodes), { document: inert }));
+  if (!inline && isDiagram(nodes[0])) { box.className = "mdk-del"; box.textContent = "〔Mermaid の図〕"; return document.adoptNode(box); }
+  // 空白には線を引かないので、言葉ごとに包む。
+  const texts = inert.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+  const found: Text[] = [];
+  while (texts.nextNode()) if (!texts.currentNode.parentElement?.closest('[data-type="html"]')) found.push(texts.currentNode as Text);
+  for (const text of found) text.replaceWith(...text.data.split(/(\s+)/).filter(Boolean).map((part) => { if (!part.trim()) return part; const cut = inert.createElement("span"); cut.className = "mdk-cut"; cut.textContent = part; return cut; }));
   for (const image of box.querySelectorAll("img")) image.replaceWith(`〔画像: ${image.getAttribute("alt") ?? ""}〕`);
   for (const html of box.querySelectorAll<HTMLElement>('[data-type="html"]')) {
     const note = commentText(html.textContent ?? "");
@@ -66,11 +73,12 @@ function ghost(nodes: Node[], inline: boolean): HTMLElement {
   return document.adoptNode(dom);
 }
 
-export interface Change { kind: "add" | "del"; from: number; to: number; inline: boolean; nodes: Node[] }
+export interface Change { kind: "add" | "del" | "diagram"; /** 図だけが持つ、前のソース。足した図なら空 */ before?: string; from: number; to: number; inline: boolean; nodes: Node[] }
 /** 今の文書のどこに何を重ねるか。画面なしで試せるよう、装飾にする前の形で返す。 */
 export function changesOf(before: Node, doc: Node): Change[] {
   const found: Change[] = [];
-  const put = (kind: Change["kind"], ref: At, pos: number, inline: boolean) => {
+  const diagram = ({ node, from, to }: At, before: string) => { found.push({ kind: "diagram", before, from, to, inline: false, nodes: [node] }); };
+  const put = (kind: "add" | "del", ref: At, pos: number, inline: boolean) => {
     const [from, to] = kind === "add" ? [ref.from, ref.to] : [pos, pos];
     const last = found.at(-1);
     if (inline && last?.inline && last.kind === kind && last.to === from) { last.to = to; last.nodes.push(ref.node); }
@@ -85,8 +93,9 @@ export function changesOf(before: Node, doc: Node): Change[] {
           if (kind !== "same") put(kind, token.ref, at, true);
           if (kind !== "del") at = token.ref.to;
         }
-      } else if (op.kind === "into") walk(op.ops, op.now.ref.from + 1);
+      } else if (op.kind === "into") { if (op.now.type === DIAGRAM) diagram(op.now.ref, op.old.text); walk(op.ops, op.now.ref.from + 1); }
       else if (op.kind === "del") put("del", op.old.ref, pos, false);
+      else if (op.kind === "add" && op.now.type === DIAGRAM) diagram(op.now.ref, "");
       else if (op.kind === "add") put("add", op.now.ref, pos, false);
       if (op.kind !== "del") pos = op.now.ref.to;
     }
@@ -106,6 +115,7 @@ export function richChanges(getBefore: () => Node | null): Plugin {
     if (!before) return DecorationSet.empty;
     return DecorationSet.create(doc, changesOf(before, doc).map((change) => change.kind === "del"
       ? Decoration.widget(change.from, () => ghost(change.nodes, change.inline), { side: -1, ignoreSelection: true, key: `del${change.inline}${change.nodes.map(keyOf).join("")}` })
+      : change.kind === "diagram" ? Decoration.node(change.from, change.to, {}, { diagram: change.before })
       : change.inline ? Decoration.inline(change.from, change.to, { class: "mdk-add" }) : Decoration.node(change.from, change.to, { class: "mdk-add" })));
   };
   return new Plugin<DecorationSet>({

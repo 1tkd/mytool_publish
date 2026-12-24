@@ -6,6 +6,9 @@ import type { MdHost } from "../host.ts";
 import { SafeImage } from "./SafeImage.tsx";
 import { destinationOf, followLink } from "./links.ts";
 import { MermaidBlock } from "./mermaid.tsx";
+import { DiagramEditor } from "./DiagramEditor.tsx";
+import { isDiagram, SOURCE_OPEN } from "./diagramCaret.ts";
+import { closeHistory, redo, undo } from "@milkdown/kit/prose/history";
 import { commentText } from "../core/comments.ts";
 
 /** 吹き出しの部品は DOM の印しか知らない。文書の位置はここから引く。 */
@@ -20,7 +23,7 @@ function RichImage({ node, host }: { node: ProseNode; host: MdHost }) {
 const linkAt = (event: MouseEvent) => event.target instanceof Element ? event.target.closest<HTMLElement>("[data-mdk-href]") : null;
 
 /** node view は表示だけを置き換える。保存される属性とコードの文字は元の node に残す。 */
-export function richViews(getHost: () => MdHost, onHash: (hash: string) => boolean, onZoom: (url: string) => void) {
+export function richViews(getHost: () => MdHost, onHash: (hash: string) => boolean, onZoom: (url: string) => void, onClearFilter: (pos: number) => void) {
   const refreshers = new Set<() => void>();
   let disposed = false;
   const props: EditorProps = {
@@ -65,7 +68,7 @@ export function richViews(getHost: () => MdHost, onHash: (hash: string) => boole
           destroy() { alive = false; refreshers.delete(render); queueMicrotask(() => root.unmount()); },
         };
       },
-      code_block(node, view, getPos) {
+      code_block(node, view, getPos, decorations) {
         const dom = document.createElement("div");
         dom.className = "mdk-code-block";
         const pre = document.createElement("pre");
@@ -73,39 +76,67 @@ export function richViews(getHost: () => MdHost, onHash: (hash: string) => boole
         pre.append(contentDOM);
         const preview = document.createElement("div");
         preview.contentEditable = "false";
-        dom.append(pre, preview);
+        dom.append(preview, pre);
         const root = createRoot(preview);
         let current = node;
+        let marks = decorations;
         let previous = "";
         let alive = true;
+        // 空の図（``` で作った直後など）は、選べる物が無いのでソースも出しておく。
+        let open = !node.textContent.trim();
+        const change = (code: string) => {
+          const pos = getPos();
+          if (pos === undefined || !view.editable) return;
+          const tr = view.state.tr.replaceWith(pos + 1, pos + 1 + current.content.size, code ? view.state.schema.text(code) : []);
+          // 続けて図をいじっても、「元に戻す」は 1 手ずつ戻す。
+          view.dispatch(closeHistory(tr));
+        };
         const render = () => {
           if (disposed || !alive || view.isDestroyed) return;
-          const pos = getPos();
-          const { from, to } = view.state.selection;
-          const inside = pos !== undefined && from < pos + current.nodeSize && to > pos;
-          const show = current.attrs.language === "mermaid" && !inside && getHost().diagrams;
-          const key = `${show}:${current.textContent}`;
+          if (marks.some((mark) => (mark.spec as { mdkFound?: boolean }).mdkFound)) open = true;
+          const show = isDiagram(current) && getHost().diagrams;
+          if (show && !open) delete dom.dataset[SOURCE_OPEN]; else dom.dataset[SOURCE_OPEN] = "";
+          const code = current.textContent;
+          const spec = marks.map((mark) => mark.spec as { diagram?: string }).find((item) => item.diagram !== undefined);
+          const before = spec?.diagram ?? null;
+          const key = JSON.stringify([show, open, view.editable, code, before]);
           if (key === previous) return;
           previous = key;
-          root.render(show ? <MermaidBlock code={current.textContent} allowed={true} onZoom={onZoom} /> : null);
+          root.render(!show ? null : view.editable ? <DiagramEditor code={code} before={before} open={open} onChange={change} onZoom={onZoom} save={getHost().saveFile}
+            onOpen={(next) => { open = next; render(); view.dispatch(view.state.tr.setMeta("addToHistory", false)); }}
+            onHistory={(redone) => { (redone ? redo : undo)(view.state, view.dispatch); }} /> : <MermaidBlock code={code} allowed={true} save={getHost().saveFile} before={before} onZoom={onZoom} />);
         };
         refreshers.add(render);
         render();
         const result: NodeView = {
           dom, contentDOM,
-          update(next) { if (next.type !== current.type) return false; current = next; render(); return true; },
-          ignoreMutation: (mutation) => preview.contains(mutation.target),
+          update(next, nextMarks) { if (next.type !== current.type) return false; current = next; marks = nextMarks; render(); return true; },
+          ignoreMutation: (mutation) => mutation.type !== "selection" && (preview.contains(mutation.target) || mutation.target === dom),
           stopEvent: (event) => event.target instanceof Node && preview.contains(event.target),
           destroy() { alive = false; refreshers.delete(render); queueMicrotask(() => root.unmount()); },
         };
         return result;
       },
-      table() {
+      table(node, _view, getPos, decorations) {
         const dom = document.createElement("div");
         dom.className = "mdk-table";
         const contentDOM = document.createElement("table");
-        dom.append(contentDOM);
-        return { dom, contentDOM };
+        const bar = document.createElement("div");
+        bar.className = "mdk-filter-bar"; bar.contentEditable = "false";
+        const count = document.createElement("span"), clear = document.createElement("button");
+        clear.type = "button"; clear.textContent = "絞り込みを解除";
+        clear.addEventListener("mousedown", (event) => { event.preventDefault(); });
+        clear.addEventListener("click", () => { const pos = getPos(); if (pos !== undefined) onClearFilter(pos); });
+        bar.append(count, clear);
+        dom.append(bar, contentDOM);
+        const draw = (marks: typeof decorations) => {
+          const rows = marks.map((mark) => (mark.spec as { mdkRows?: string }).mdkRows).find(Boolean);
+          bar.hidden = !rows; count.textContent = rows ? `絞り込み中 ${rows}` : "";
+        };
+        draw(decorations);
+        // 列の決まり（属性）が変わっても作り直さない。見出しを打っている途中の変換が切れるため。
+        return { dom, contentDOM, update: (next, marks) => { if (next.type !== node.type) return false; draw(marks); return true; },
+          ignoreMutation: (mutation) => mutation.type !== "selection" && !contentDOM.contains(mutation.target), stopEvent: (event) => event.target instanceof Node && bar.contains(event.target) };
       },
     },
     markViews: {

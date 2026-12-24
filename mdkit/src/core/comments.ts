@@ -1,7 +1,9 @@
 import type { Html, PhrasingContent, Paragraph } from "mdast";
+import { isExtension } from "./tableExtension.ts";
 
-/** 1 つのコメントだけでできた HTML の中身。ほかの HTML が混ざる物はコメントとして扱わない。 */
+/** 1 つのコメントだけでできた HTML の中身。ほかの HTML が混ざる物と、表の列の決まりはコメントとして扱わない。 */
 export function commentText(html: string): string | null {
+  if (isExtension(html)) return null;
   const body = /^\s*<!--((?:(?!-->)[\s\S])*)-->\s*$/.exec(html)?.[1];
   return body === undefined ? null : body.replace(/<br\s*\/?>/gi, "\n").replace(/&#124;/g, "|").trim();
 }

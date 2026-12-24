@@ -15,7 +15,16 @@ function removal(rect: TableRect, kind: TableEdit): "row" | "col" | "table" {
   return "table";
 }
 
-const childrenOf = (node: Node) => Array.from({ length: node.childCount }, (_, index) => node.child(index));
+export const childrenOf = (node: Node) => Array.from({ length: node.childCount }, (_, index) => node.child(index));
+
+/** 並べ直したセルで表を作り直す。先頭の行が替わったら、見出しと本文のセルの種類も入れ替える。 */
+export function tableOf(table: Node, grid: Node[][]): Node {
+  const rows = [table.child(0).type, table.child(1).type], cells = [table.child(0).child(0).type, table.child(1).child(0).type];
+  return table.copy(Fragment.from(grid.map((row, index) => rows[Math.min(index, 1)].create(null, row.map((cell) => {
+    const type = cells[Math.min(index, 1)];
+    return cell.type === type ? cell : type.create({ alignment: cell.attrs.alignment }, cell.content);
+  })))));
+}
 
 /** 選んでいるセルを基準にした行・列の追加と削除。「元に戻す」1 回で戻るように 1 つの変更にまとめる。 */
 export function editTable(state: EditorState, kind: TableEdit): Transaction | null {
@@ -30,8 +39,6 @@ export function editTable(state: EditorState, kind: TableEdit): Transaction | nu
     const tr = parent.childCount === 1 ? state.tr.replaceWith(from, to, state.schema.nodes.paragraph.create()) : state.tr.delete(from, to);
     return tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(from, tr.doc.content.size)))).scrollIntoView();
   }
-  const headerRow = table.child(0).type;
-  const bodyRow = table.child(1).type;
   const headerCell = table.child(0).child(0).type;
   const bodyCell = table.child(1).child(0).type;
   // 揃えの指定が無い列は null。node の既定（left）に任せると、足した列だけ `:---` になる。
@@ -47,11 +54,7 @@ export function editTable(state: EditorState, kind: TableEdit): Transaction | nu
     grid.forEach((cells, index) => cells.splice(col, 0, empty(index)));
   } else if (removing === "row") grid = grid.filter((_, index) => index < rect.top || index >= rect.bottom);
   else grid = grid.map((cells) => cells.filter((_, index) => index < rect.left || index >= rect.right));
-  // 先頭の行が替わったら、見出しと本文のセルの種類も入れ替える。
-  const next = table.copy(Fragment.from(grid.map((cells, index) => (index === 0 ? headerRow : bodyRow).create(null, cells.map((cell) => {
-    const type = index === 0 ? headerCell : bodyCell;
-    return cell.type === type ? cell : type.create({ alignment: cell.attrs.alignment }, cell.content);
-  })))));
+  const next = tableOf(table, grid);
   const tr = state.tr.replaceWith(from, to, next);
   const map = TableMap.get(next);
   const cell = map.map[Math.min(row, map.height - 1) * map.width + Math.min(col, map.width - 1)];

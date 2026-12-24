@@ -5,7 +5,8 @@ import rehypeRemark from "rehype-remark";
 import type { Element, Root as HastRoot } from "hast";
 import type { Root } from "mdast";
 import { parse, stringify } from "../markdown.ts";
-import { escapeHtml, textileOut } from "./textile-out.ts";
+import { escapeHtml } from "../text.ts";
+import { textileOut } from "./textile-out.ts";
 
 export type Format = "markdown" | "textile" | "redmine";
 

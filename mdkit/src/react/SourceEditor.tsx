@@ -4,13 +4,15 @@ import { EditorView, keymap, lineNumbers, drawSelection } from "@codemirror/view
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { defaultHighlightStyle, HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { markdown } from "@codemirror/lang-markdown";
-import { search, searchKeymap } from "@codemirror/search";
+import { searchKeymap } from "@codemirror/search";
+import type { Finder, FindResult } from "./finder.ts";
+import { reportFind, sourceFind, sourceFinder } from "./sourceFind.ts";
 import { STEP_AT } from "./position.ts";
 import { changeStarts, compareWith, sourceChanges } from "./sourceChanges.ts";
 import "./mdkit.css";
 
 /** 位置の数え方は position.ts と同じ。 */
-export interface SourceEditorHandle { top(): number; reveal(line: number): void; /** 前（-1）・次（1）の変更へ */ step(direction: -1 | 1): boolean }
+export interface SourceEditorHandle { top(): number; reveal(line: number): void; /** 前（-1）・次（1）の変更へ */ step(direction: -1 | 1): boolean; finder: Finder; focus(): void }
 interface Props {
   value: string;
   onChange(value: string): void;
@@ -19,6 +21,7 @@ interface Props {
   before?: string | null;
   onTopLine?(line: number): void;
   onSave?(): void;
+  onFind?(result: FindResult): void;
   ref?: Ref<SourceEditorHandle>;
 }
 
@@ -36,10 +39,10 @@ export function SourceEditor(props: Props) {
       state: EditorState.create({
         doc: current.current.value,
         extensions: [
-          markdown(), history(), search(), lineNumbers(), sourceChanges, drawSelection(), EditorView.lineWrapping,
+          markdown(), history(), sourceFind, reportFind(() => (result) => current.current.onFind?.(result)), lineNumbers(), sourceChanges, drawSelection(), EditorView.lineWrapping,
           syntaxHighlighting(HighlightStyle.define(defaultHighlightStyle.specs.map((rule) => ({ ...rule, color: rule.color ? "var(--primary, #0969da)" : undefined })))),
           access.current.of(EditorState.readOnly.of(!!current.current.readOnly)),
-          keymap.of([{ key: "Mod-s", run: () => { current.current.onSave?.(); return true; } }, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
+          keymap.of([{ key: "Mod-s", run: () => { current.current.onSave?.(); return true; } }, ...defaultKeymap, ...historyKeymap, ...searchKeymap.filter((item) => /^Mod-(Shift-l|Alt-g|d)$/.test(item.key ?? ""))]),
           EditorView.contentAttributes.of({ "aria-label": "Markdown のソース" }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !replacing.current) current.current.onChange(update.state.doc.toString());
@@ -90,6 +93,8 @@ export function SourceEditor(props: Props) {
       }
       return starts.length > 0;
     },
+    finder: sourceFinder(() => editor.current),
+    focus() { editor.current?.focus(); },
   }), []);
   useEffect(() => {
     const view = editor.current;

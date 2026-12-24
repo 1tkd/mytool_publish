@@ -18,7 +18,7 @@ export interface Unit<T> {
 export type WordOp<T> = { kind: "same" | "add"; token: Token<T> } | { kind: "del"; token: Token<T> };
 export type Op<T> =
   | { kind: "same" | "add"; now: Unit<T> } | { kind: "del"; old: Unit<T> }
-  | { kind: "into"; now: Unit<T>; ops: Op<T>[] } | { kind: "words"; now: Unit<T>; ops: WordOp<T>[] };
+  | { kind: "into"; old: Unit<T>; now: Unit<T>; ops: Op<T>[] } | { kind: "words"; now: Unit<T>; ops: WordOp<T>[] };
 
 /** 似ていると見なす、共通の文字の割合 */
 const ALIKE = 0.3;
@@ -37,10 +37,12 @@ export function alike(a: string, b: string): boolean {
   return common >= Math.max(a.trim().length, b.trim().length) * ALIKE;
 }
 const CELL = /^(td|th|table_cell|table_header)$/;
+/** 図のかたまりの種類の名前。書き直した図は、似ていなくても「変えた図」として組にする。 */
+export const DIAGRAM = "diagram";
 function pairs<T>(old: Unit<T>, now: Unit<T>, inCell: boolean): boolean {
   if (old.tokens && now.tokens) return true;
   // セルは中身が総入れ替えでも同じ列の物。組にしないと列がずれ、中の段落も縦に積まれる。
-  return old.type === now.type && !!old.children && !!now.children && (inCell || CELL.test(old.type) || alike(old.text, now.text));
+  return old.type === now.type && !!old.children && !!now.children && (old.type === DIAGRAM || inCell || CELL.test(old.type) || alike(old.text, now.text));
 }
 
 function diffWords<T>(old: Unit<T>, now: Unit<T>): WordOp<T>[] {
@@ -73,7 +75,7 @@ export function diffUnits<T>(a: Unit<T>[], b: Unit<T>[], inCell = false): Op<T>[
       if (at >= Math.min(y, j + AHEAD)) { ops.push({ kind: "del", old }); continue; }
       for (; j < at; j++) ops.push({ kind: "add", now: b[j] });
       const now = b[j++];
-      ops.push(old.tokens ? { kind: "words", now, ops: diffWords(old, now) } : { kind: "into", now, ops: diffUnits(old.children!, now.children!, CELL.test(old.type)) });
+      ops.push(old.tokens ? { kind: "words", now, ops: diffWords(old, now) } : { kind: "into", old, now, ops: diffUnits(old.children!, now.children!, CELL.test(old.type)) });
     }
     for (; j < y; j++) ops.push({ kind: "add", now: b[j] });
     if (y < b.length) { ops.push({ kind: "same", now: b[y] }); i++; j++; }

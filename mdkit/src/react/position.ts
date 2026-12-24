@@ -1,4 +1,5 @@
 import { parse } from "../core/markdown.ts";
+import { isExtension } from "../core/tableExtension.ts";
 
 /**
  * 読んでいる位置を「元の本文の何行目か」（小数つき）で表す。高さは表示・直接編集・ソースで違うので、
@@ -9,7 +10,8 @@ export interface Span extends Block { top: number; bottom: number }
 
 /** 最上位のかたまり（段落・表・リスト…）が占める行。 */
 export function blockLines(text: string): Block[] {
-  return parse(text).children.map((node) => ({ line: node.position!.start.line, lines: node.position!.end.line - node.position!.start.line + 1 }));
+  // 列の決まりは表の一部で、画面には出ない。
+  return parse(text).children.filter((node) => node.type !== "html" || !isExtension(node.value)).map((node) => ({ line: node.position!.start.line, lines: node.position!.end.line - node.position!.start.line + 1 }));
 }
 
 /** 折れ線の上の値。かたまりの間のすき間も線にしておかないと、行って戻るたびに位置がずれる。 */
@@ -62,7 +64,7 @@ export function stepChange(box: HTMLElement, direction: -1 | 1): boolean {
   const origin = box.getBoundingClientRect().top - box.scrollTop;
   const tops: number[] = [];
   let bottom = -Infinity;
-  for (const element of box.querySelectorAll(".mdk-add, .mdk-del")) {
+  for (const element of box.querySelectorAll(".mdk-add, .mdk-del, .mdk-diagram-mark")) {
     const rect = element.getBoundingClientRect();
     if (!rect.height) continue;
     if (rect.top - origin > bottom + 40) tops.push(rect.top - origin);

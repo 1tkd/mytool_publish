@@ -1,9 +1,8 @@
 import { commentText } from "../comments.ts";
+import { escapeHtml } from "../text.ts";
+import { isExtension } from "../tableExtension.ts";
 import type { Nodes, Root } from "mdast";
 
-export function escapeHtml(text: string): string {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
 
 /** 記法になる開始記号だけを実体参照にする。日付や単独の記号は読みやすく残す。 */
 function literal(text: string): string {
@@ -66,6 +65,7 @@ export function textileOut(tree: Root, redmine: boolean, warnings: string[]): st
       case "footnoteReference": warn("脚注は本文の後ろの注に変換する"); return `[${node.identifier}]`;
       case "html":
         // 相談用のメモが、貼り付けた先で人目に触れないようにする。
+        if (isExtension(node.value)) return "";
         if (commentText(node.value) !== null) { warn("コメントは変換先に含めない"); return ""; }
         warn("生の HTML は変換先でも HTML として残す"); return node.value;
       default: return children(node);

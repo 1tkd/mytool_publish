@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type Ref, type RefObject } from "react";
-import { Editor, defaultValueCtx, parserCtx, rootCtx, editorViewCtx, editorViewOptionsCtx } from "@milkdown/kit/core";
+import { Editor, defaultValueCtx, parserCtx, serializerCtx, rootCtx, editorViewCtx, editorViewOptionsCtx } from "@milkdown/kit/core";
 import type { Ctx } from "@milkdown/kit/ctx";
 import {
   commonmark, turnIntoTextCommand, wrapInHeadingCommand, toggleStrongCommand, toggleEmphasisCommand,
@@ -14,14 +14,15 @@ import { listener, listenerCtx, listenerConfigCtx } from "@milkdown/kit/plugin/l
 import { clipboard } from "@milkdown/kit/plugin/clipboard";
 import { callCommand, replaceAll, insert, $prose, type $Command } from "@milkdown/kit/utils";
 import { Plugin, TextSelection } from "@milkdown/kit/prose/state";
-import { isInTable } from "@milkdown/kit/prose/tables";
+import { CellSelection, isInTable } from "@milkdown/kit/prose/tables";
+import { closeHistory } from "@milkdown/kit/prose/history";
 import type { Node } from "@milkdown/kit/prose/model";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import {
   Bold, Italic, Strikethrough, Code, List, ListOrdered, ListTodo, Table2, Link,
-  Image, SquareCode, Workflow, Minus, Undo2, Redo2, Scissors, Copy, ClipboardPaste, MessageSquarePlus, MessageSquareReply,
+  Image, SquareCode, Workflow, Minus, Undo2, Redo2, Scissors, Copy, CopyPlus, ClipboardPaste, ClipboardList, Columns3Cog, ListFilter, MessageSquarePlus, MessageSquareReply,
 } from "lucide-react";
-import { matterNodes, configureRichMarkdown } from "./richMarkdown.ts";
+import { matterNodes, configureRichMarkdown, tableWithRules } from "./richMarkdown.ts";
 import type { MdHost } from "../host.ts";
 import { editTable, previewTableEdit, tablePreview, type TableEdit } from "./tableCommands.ts";
 import { QuoteIcon, tableIcons } from "./tableIcons.tsx";
@@ -34,11 +35,23 @@ import { blockLines, orderedSpans, readTop, showLine } from "./position.ts";
 import { commentPositions, richViews } from "./richViews.tsx";
 import { richHeadings } from "./richHeadings.ts";
 import { refreshChanges, richChanges } from "./richChanges.ts";
+import { diagramCaret } from "./diagramCaret.ts";
 import { closeEmptyGap, enterGap, gapAtEvent, handleGapKey, richGaps } from "./richGaps.ts";
 import { ZoomView } from "./MarkdownView.tsx";
+import type { Finder, FindResult } from "./finder.ts";
+import { richFind, richFinder } from "./richFind.ts";
+import { cellInfo, chooseValue, handleTableKey, hiddenHere, infoAt, richTables, type TableHandlers } from "./richTables.ts";
+import { cellText, cellsOf, clearCells, clipboardOf, headerCells, insertTable, pasteCells, selectedCells, sortRows } from "./tableCells.ts";
+import { copyCells, insertAfterTable, pasteAs, pastedOf, pasteTable, textAs, type Pasted, type PasteMode } from "./richPaste.ts";
+import { FilterPanel } from "./FilterPanel.tsx";
+import { ColumnDialog, CopyDialog, PasteDialog, type CopyRange } from "./TableDialogs.tsx";
+import { columnValues, compareValues, type TableFilters } from "../core/tableFilter.ts";
+import { columnName, formatExtension, withColors, withRule } from "../core/tableExtension.ts";
+import { writeGrid, transpose, type CopyOptions, type Grid } from "../core/tableText.ts";
+import { copyText } from "./clipboard.ts";
 import "./mdkit.css";
 
-export interface RichEditorHandle { flush(): void; whenReady(run: () => void): void; top(): number | null; reveal(line: number): void }
+export interface RichEditorHandle { flush(): void; whenReady(run: () => void): void; top(): number | null; reveal(line: number): void; focus(): void; finder: Finder }
 interface Props {
   value: string;
   /** これと比べた変更を重ねて見せる。 */
@@ -51,6 +64,8 @@ interface Props {
   onNotice(text: string): void;
   onSource?(): void;
   comments: CommentMode;
+  filters: TableFilters;
+  onFind?(result: FindResult): void;
   scrollerRef?: RefObject<HTMLDivElement | null>;
   articleRef?: RefObject<HTMLElement | null>;
   ref?: Ref<RichEditorHandle>;
@@ -95,10 +110,27 @@ export function RichEditor(props: Props) {
   const [alt, setAlt] = useState("");
   const [zoom, setZoom] = useState<string | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [filterAt, setFilterAt] = useState<{ anchor: DOMRect; pos: number; col: number } | null>(null);
+  const [columnAt, setColumnAt] = useState<{ pos: number; col: number } | null>(null);
+  const [copyAt, setCopyAt] = useState<{ value: CopyRange; label: string; grid: Grid }[] | null>(null);
+  const [pasting, setPasting] = useState<{ inTable: boolean } | null>(null);
+  // 画面からクリップボードを読めない殻では、貼り付けを頼んだ後に届く出来事で形式を効かせる。
+  const pasteMode = useRef<PasteMode | null>(null);
+  const handlers = useRef<TableHandlers>({ onFilter: () => {}, onChoose: () => {} });
+  handlers.current = {
+    onFilter: (anchor, pos, col) => setFilterAt({ anchor: anchor.getBoundingClientRect(), pos, col }),
+    onChoose: (anchor, cell, rule) => {
+      const view = editor.current?.ctx.get(editorViewCtx);
+      if (!view || rule.kind !== "select") return;
+      const { left, bottom } = anchor.getBoundingClientRect(), now = columnName(cellText(view.state.doc.nodeAt(cell)!));
+      const pick = (value: string) => () => act((ctx) => chooseValue(ctx.get(editorViewCtx), cell, value));
+      setMenu({ x: left, y: bottom + 2, sections: [{ title: rule.name, items: [...rule.choices.map((value) => ({ label: value, checked: value === now, run: pick(value) })), { label: "（空にする）", checked: !now, run: pick("") }] }] });
+    },
+  };
   const refresh = useRef<() => void>(() => {});
   const commentRef = useRef<() => void>(() => {});
   // エディタは非同期にできる。できる前に頼まれた移動は、できてから行う。
-  const waiting = useRef<(() => void) | null>(null);
+  const waiting = useRef<(() => void)[]>([]);
   const spans = () => {
     const view = editor.current!.ctx.get(editorViewCtx);
     const elements: Element[] = [];
@@ -107,7 +139,9 @@ export function RichEditor(props: Props) {
   };
   useImperativeHandle(props.ref, () => ({
     flush: () => { editor.current?.action(settle); },
-    whenReady: (run) => { if (editor.current) run(); else waiting.current = run; },
+    focus: () => { editor.current?.action((ctx) => ctx.get(editorViewCtx).focus()); },
+    finder: richFinder(() => editor.current?.ctx.get(editorViewCtx) ?? null),
+    whenReady: (run) => { if (editor.current) run(); else waiting.current.push(run); },
     top: () => editor.current && scroller.current ? readTop(scroller.current, spans) : null,
     reveal: (line) => { if (editor.current && scroller.current) showLine(scroller.current, spans, line); },
   }), []);
@@ -118,7 +152,10 @@ export function RichEditor(props: Props) {
     // StrictMode の作り直し中に、前の非同期 create が次の root を使わないようにする。
     const mount = document.createElement("div");
     root.current.append(mount);
-    const views = richViews(() => current.current.host, (hash) => current.current.onHash(hash), setZoom);
+    const views = richViews(() => current.current.host, (hash) => current.current.onHash(hash), setZoom, (pos) => {
+      const info = editor.current && infoAt(editor.current.ctx.get(editorViewCtx).state, pos);
+      if (info) current.current.filters.clear(info.key);
+    });
     refresh.current = views.refresh;
     const selection = (ctx: Ctx) => {
       if (!active) return;
@@ -136,6 +173,17 @@ export function RichEditor(props: Props) {
       configureRichMarkdown(ctx);
       ctx.update(editorViewOptionsCtx, (options) => ({ ...options, ...views.props, editable: () => !current.current.readOnly,
         attributes: { class: "mdk-prose md-body", "aria-label": "Markdown を直接編集" },
+        handleDOMEvents: { ...views.props.handleDOMEvents, copy: (view, event) => copyCells(view, event, false), cut: (view, event) => copyCells(view, event, true) },
+        handlePaste: (view, event) => {
+          const mode = pasteMode.current;
+          pasteMode.current = null;
+          if (!view.editable || !event.clipboardData) return false;
+          const data = pastedOf(event.clipboardData);
+          if (mode) { pasteWith.current(data, mode); return true; }
+          const tr = pasteTable(view.state, data);
+          if (tr) view.dispatch(closeHistory(tr));
+          return !!tr;
+        },
         handleKeyDown: (view, event) => {
           event.stopPropagation();
           if (!event.isComposing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
@@ -143,7 +191,12 @@ export function RichEditor(props: Props) {
           }
           if (event.ctrlKey && event.altKey && !event.isComposing && event.code === "KeyM") { event.preventDefault(); commentRef.current(); return true; }
           // 表の plugin も Enter と矢印キーを受けるので、それより先に見る。
-          return handleCellEnter(view, event) || handleGapKey(view, event);
+          if ((event.key === "Delete" || event.key === "Backspace") && !event.isComposing && view.editable && hiddenHere(view.state).includes(true)) {
+            // 選んだ範囲に隠れた行があるとき、見えている行だけを空にする。
+            const tr = clearCells(view.state, hiddenHere(view.state));
+            if (tr) { event.preventDefault(); view.dispatch(tr); return true; }
+          }
+          return handleTableKey(view, event, (...args) => handlers.current.onChoose(...args)) || handleCellEnter(view, event) || handleGapKey(view, event);
         },
       }));
       ctx.get(listenerCtx).markdownUpdated((_ctx, markdown) => {
@@ -153,8 +206,9 @@ export function RichEditor(props: Props) {
         current.current.onNotice("書き換えた段落は、保存のとき書式が整え直されます（触っていない所はそのまま）");
         current.current.onChange(markdown);
       }).stateUpdated(selection);
-    }).use(commonmark).use(gfm).use(taskCheckboxPlugin).use(matterNodes).use(history).use(listener).use(clipboard)
-      .use($prose(richHeadings)).use($prose(richGaps)).use($prose(tablePreview)).use($prose(commentLines))
+    }).use(commonmark).use(gfm).use(tableWithRules).use(taskCheckboxPlugin).use(matterNodes).use(history).use(listener).use(clipboard)
+      .use($prose(() => richTables(current.current.filters, { onFilter: (...args) => handlers.current.onFilter(...args), onChoose: (...args) => handlers.current.onChoose(...args) })))
+      .use($prose(() => richFind((result) => { if (active) current.current.onFind?.(result); }))).use($prose(diagramCaret)).use($prose(richHeadings)).use($prose(richGaps)).use($prose(tablePreview)).use($prose(commentLines))
       .use($prose((ctx) => { let text: string | null = null; let doc: Node | null = null; return richChanges(() => {
         const next = current.current.before ?? null;
         if (next !== text) { text = next; doc = next === null ? null : ctx.get(parserCtx)(next); }
@@ -176,7 +230,7 @@ export function RichEditor(props: Props) {
       if (startingValue !== current.current.value) instance.action(replaceAll(current.current.value, true));
       instance.action(selection);
       setReady(true);
-      waiting.current?.(); waiting.current = null;
+      for (const run of waiting.current.splice(0)) run();
     }).catch(() => { mount.remove(); if (active) setError("直接編集を開けませんでした。ソースで編集できます"); });
     return () => {
       // モード変更直前の入力も下書きへ渡す。遅延中の listener を失わないため。
@@ -236,15 +290,42 @@ export function RichEditor(props: Props) {
   useEffect(() => { if (!inTable) preview(null); }, [inTable]);
   const mermaid = () => act(insert("```mermaid\ngraph TD\n  A[開始] --> B[次の処理]\n```"));
   const openForm = (kind: "link" | "image") => { setForm(kind); setUrl(""); setAlt(""); };
-  const paste = async (view: EditorView) => {
-    if (props.host.paste) { view.focus(); await props.host.paste(); return; }
+  const pasteWith = useRef<(data: Pasted, mode: PasteMode) => void>(() => {});
+  pasteWith.current = (data, mode) => act((ctx) => {
+    const view = ctx.get(editorViewCtx), tr = pasteAs(view.state, data, mode, ctx.get(parserCtx));
+    if (tr) view.dispatch(closeHistory(tr)); else props.onNotice("その形式では読めない内容です");
+  });
+  const paste = async (view: EditorView, mode: PasteMode | null = null) => {
+    if (props.host.paste) {
+      view.focus();
+      pasteMode.current = mode;
+      try { await props.host.paste(); } finally { setTimeout(() => { pasteMode.current = null; }, 500); }
+      return;
+    }
     try {
       const [item] = await navigator.clipboard.read();
       const read = async (type: string) => item?.types.includes(type) ? (await item.getType(type)).text() : "";
       const html = await read("text/html");
+      const text = await read("text/plain");
       view.focus();
-      if (html) view.pasteHTML(html); else view.pasteText(await read("text/plain"));
+      if (mode) { pasteWith.current({ html, text }, mode); return; }
+      const tr = pasteTable(view.state, { html, text });
+      if (tr) view.dispatch(closeHistory(tr)); else if (html) view.pasteHTML(html); else view.pasteText(text);
     } catch { props.onNotice("この画面ではメニューから貼り付けられません。Ctrl+V を使ってください"); view.focus(); }
+  };
+  const copied = (text: string, html?: string) => void copyText(text, html).then(() => props.onNotice("コピーしました"), (reason: Error) => props.onNotice(reason.message));
+  /** コピーできる範囲。セルを選んでいなければ、表の全体が先。 */
+  const copyRanges = (view: EditorView) => {
+    const { state } = view, hidden = hiddenHere(state), chosen = state.selection instanceof CellSelection, text = (cells: Node[][]) => cells.map((row) => row.map(cellText));
+    const cells = selectedCells(state, hidden), whole = selectedCells(state, hidden, true), head = headerCells(state), withHead = cells[0]?.[0] === head[0] ? cells : [head, ...cells];
+    const list = [{ value: "selection" as const, label: chosen ? "選んだセル" : "今のセル", cells }, { value: "with-header" as const, label: "選んだセルと見出し", cells: withHead }, { value: "table" as const, label: "表の全体（見えている行）", cells: whole }];
+    return (chosen ? list : [list[2], list[0]]).map((item) => ({ ...item, grid: text(item.cells) }));
+  };
+  const copyGrid = (view: EditorView, options: CopyOptions, range?: CopyRange) => {
+    const ranges = copyRanges(view), item = ranges.find((entry) => entry.value === range) ?? ranges[0];
+    const cells = options.transpose ? transpose(item.cells, null as never) : item.cells;
+    // 表計算へ渡す形で、改行もそのままのときだけ、装飾の付いた表も一緒に置く。
+    copied(writeGrid(item.grid, options), options.format === "tsv" && options.breaks === "keep" ? clipboardOf(cells).html : undefined);
   };
   const openMenu = (event: ReactMouseEvent) => {
     const instance = editor.current;
@@ -271,7 +352,29 @@ export function RichEditor(props: Props) {
     const clip: MenuItem[] = [];
     if (chosen && editable) clip.push({ label: "切り取り", icon: Scissors, hint: "Ctrl+X", run: () => { view.focus(); document.execCommand("cut"); } });
     if (chosen) clip.push({ label: "コピー", icon: Copy, hint: "Ctrl+C", run: () => { view.focus(); document.execCommand("copy"); } });
+    const plain = { breaks: "keep", transpose: false } as const;
+    const special: MenuItem[] = cell ? [
+      { label: "Excel（タブ区切り）", run: () => copyGrid(view, { ...plain, format: "tsv" }) },
+      ...(state.selection instanceof CellSelection ? [{ label: "見出しも付けて（Excel）", run: () => copyGrid(view, { ...plain, format: "tsv" }, "with-header") }] : []),
+      { label: "行と列を入れ替えて（Excel）", run: () => copyGrid(view, { ...plain, format: "tsv", transpose: true }) },
+      { label: "CSV（カンマ区切り）", run: () => copyGrid(view, { ...plain, format: "csv" }) },
+      { label: "Markdown の表", run: () => copyGrid(view, { ...plain, format: "markdown" }) },
+      { label: "桁をそろえた文字", run: () => copyGrid(view, { ...plain, format: "aligned" }) },
+      { label: "細かく指定…", run: () => setCopyAt(copyRanges(view)) },
+    ] : chosen ? ([["plain", "文字だけ"], ["markdown", "Markdown"], ["html", "HTML のソース"]] as const).map(([format, label]) => ({ label, run: () => copied(textAs(state, format, instance.ctx.get(serializerCtx))) })) : [];
+    if (special.length) clip.push({ label: "形式を選んでコピー", icon: CopyPlus, items: special });
     if (editable) clip.push({ label: "貼り付け", icon: ClipboardPaste, hint: "Ctrl+V", run: () => void paste(view) });
+    const pasteItems = (list: [PasteMode, string, string?][]): MenuItem[] => list.map(([mode, label, title]) => ({ label, title, run: () => void paste(view, mode) }));
+    if (editable && !inCode) clip.push({ label: "形式を選んで貼り付け", icon: ClipboardList, items: [
+      ...pasteItems(cell ? [["values", "文字だけ（セルに分ける）", "太字やリンクなどの装飾を付けない"], ["transpose", "行と列を入れ替えて"], ["skip-empty", "空のセルは上書きしない"], ["one-cell", "1 つのセルにまとめて", "行の区切りは、セルの中の改行になる"]]
+        : [["plain", "文字だけ"], ["markdown", "Markdown として"], ["table", "表にして"], ["quote", "引用にして"], ["code", "コードブロックにして"]]),
+      { label: "細かく指定…", run: () => setPasting({ inTable: cell }) },
+    ] });
+    const spot = cell ? cellInfo(state, state.selection.from) : null;
+    const columns: MenuItem[] = !spot ? [] : [
+      ...(editable && spot.row === 0 ? [{ label: "列の設定（選択肢・チェックボックス・色）…", icon: Columns3Cog, run: () => setColumnAt({ pos: spot.table.pos, col: spot.col }) }] : []),
+      ...(spot.row === 0 ? [{ label: "この列で絞り込む・並べ替える…", icon: ListFilter, run: () => { const dom = view.nodeDOM(spot.cell); if (dom instanceof Element) handlers.current.onFilter(dom, spot.table.pos, spot.col); } }] : []),
+    ];
     const decorate: MenuItem[] = !chosen || inCode || !editable ? [] : [
       { label: "太字", icon: Bold, hint: "Ctrl+B", run: () => command(toggleStrongCommand) },
       { label: "斜体", icon: Italic, hint: "Ctrl+I", run: () => command(toggleEmphasisCommand) },
@@ -303,8 +406,40 @@ export function RichEditor(props: Props) {
       ...(inCode ? [{ label: "コードブロックを解除（ただの文字にする）", icon: SquareCode, run: code }] : []),
       { label: "コメントを追加", icon: MessageSquarePlus, hint: "Ctrl+Alt+M", run: comment },
     ];
-    const sections = [{ title: "編集", items: clip }, { title: "コメント", items: notes }, { title: "文字の装飾", items: decorate }, { title: "表", items: tables }, { title: "挿入", items: blocks }];
+    const sections = [{ title: "編集", items: clip }, { title: "列", items: columns }, { title: "コメント", items: notes }, { title: "文字の装飾", items: decorate }, { title: "表", items: tables }, { title: "挿入", items: blocks }];
     if (sections.some((section) => section.items.length)) setMenu({ x: at.left, y: at.top, sections });
+  };
+  /** 開いている間に表が変わっても、今の表の中身で描く。 */
+  const tablePanels = () => {
+    const view = editor.current?.status === "Created" ? editor.current.ctx.get(editorViewCtx) : null;
+    if (!view) return null;
+    // 画面（dialog）が開いている間は本文に戻せないので、閉じてから戻す。
+    const back = () => { setTimeout(() => editor.current?.action((ctx) => ctx.get(editorViewCtx).focus())); };
+    if (filterAt) {
+      const info = infoAt(view.state, filterAt.pos), { col } = filterAt;
+      if (!info) return null;
+      const now = props.filters.of(info.key, info.headers);
+      return <FilterPanel key={`${info.key}${col}`} anchor={filterAt.anchor} title={columnName(info.headers[col])} values={columnValues(info.rows, now, col)} filter={now[col]} onClose={() => setFilterAt(null)}
+        onApply={(filter) => { props.filters.set(info.key, info.headers, col, filter); setFilterAt(null); back(); }}
+        onSort={props.readOnly ? undefined : (direction) => { setFilterAt(null); act((ctx) => { const target = ctx.get(editorViewCtx); target.dispatch(closeHistory(sortRows(target.state, info.pos, col, compareValues, direction))); }); props.filters.changed(); }} />;
+    }
+    if (columnAt) {
+      const info = infoAt(view.state, columnAt.pos), { col } = columnAt;
+      if (!info) return null;
+      return <ColumnDialog name={columnName(info.headers[col])} rule={info.rules[col]} colors={info.colors[col]} values={[...new Set(info.rows.map((row) => columnName(row[col] ?? "")).filter(Boolean))]} onClose={() => { setColumnAt(null); back(); }}
+        onApply={(rule, colors) => { setColumnAt(null); act((ctx) => { const target = ctx.get(editorViewCtx); target.dispatch(closeHistory(target.state.tr.setNodeAttribute(info.pos, "extension", formatExtension(withColors(withRule(info.extension, info.headers, col, rule), info.headers, col, colors))))); }); back(); }} />;
+    }
+    if (copyAt) return <CopyDialog ranges={copyAt} onClose={() => { setCopyAt(null); back(); }} onCopy={(_text, options, range) => { copyGrid(view, options, range); setCopyAt(null); back(); }} />;
+    if (pasting) return <PasteDialog inTable={pasting.inTable} onClose={() => { setPasting(null); back(); }}
+      fetch={async (field) => {
+        if (props.host.paste) { field.focus(); await props.host.paste(); return null; }
+        try { return await navigator.clipboard.readText(); } catch { return null; }
+      }}
+      onPaste={({ grid, place, skipEmpty }) => { setPasting(null); act((ctx) => {
+        const target = ctx.get(editorViewCtx), cells = cellsOf(target.state.schema, grid, skipEmpty && place === "cells"), { state } = target;
+        target.dispatch(closeHistory(place === "cells" && isInTable(state) ? pasteCells(state, cells, hiddenHere(state)) : isInTable(state) ? insertAfterTable(state, cells) : insertTable(state, cells)));
+      }); back(); }} />;
+    return null;
   };
   const button = (title: string, Icon: typeof Bold | typeof QuoteIcon, run: () => void, disabled = false, kind?: TableEdit, pressed?: boolean) => <button key={title} aria-pressed={pressed} type="button" className="mdk-tool" title={title} aria-label={title}
     disabled={!ready || props.readOnly || disabled} onMouseDown={(e) => e.preventDefault()} onClick={run}
@@ -376,6 +511,7 @@ export function RichEditor(props: Props) {
         onRemove={props.readOnly ? undefined : (mark) => changeComment(mark, (view, pos) => { const tr = removeComment(view.state, pos); if (tr) view.dispatch(tr); })}
         onLeave={() => editor.current?.action((ctx) => ctx.get(editorViewCtx).focus())} /></div>
     {menu && <ContextMenu menu={menu} onClose={(restore) => { setMenu(null); preview(null); if (restore) editor.current?.action((ctx) => ctx.get(editorViewCtx).focus()); }} />}
+    {tablePanels()}
     {zoom !== null && <ZoomView url={zoom} onClose={() => setZoom(null)} />}
   </div>;
 }

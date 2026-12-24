@@ -1,6 +1,10 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
-import { Maximize2 } from "lucide-react";
-
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Download, Maximize2, SquareCode } from "lucide-react";
+import { ContextMenu, type MenuState } from "./ContextMenu.tsx";
+import { measureFigure, type Figure } from "./diagramFigure.ts";
+import { exportDiagram, type SaveFile } from "./diagramExport.ts";
+import { DiagramMarks, NoteLine, useDiagramChanges } from "./DiagramMarks.tsx";
+import { loadMermaid, useSheet } from "./diagramSheet.ts";
 
 let blocked: boolean | null = null;
 
@@ -28,7 +32,7 @@ export function inlineScriptsBlocked(): boolean {
   return blocked;
 }
 
-// 図は 1 つずつ順に描く（Mermaid は描く間、画面の DOM と自分の設定を共有する）。
+// 図は 1 つずつ順に描く（図の多い文書を開いたときに、画面を長く止めないため）。
 let queue: Promise<unknown> = Promise.resolve();
 function enqueue<T>(job: () => Promise<T>): Promise<T> {
   const next = queue.then(job, job);
@@ -39,44 +43,23 @@ function enqueue<T>(job: () => Promise<T>): Promise<T> {
 let seq = 0;
 
 /** `<img>` で出すために、大きさを属性で持たせる（Mermaid の SVG は `width="100%"` と style の max-width で大きさを決めている）。 */
-function fitSvg(svg: string): string {
+function fitSvg(svg: string): { svg: string; width: number; height: number } {
   // DOMParser の文書はスクリプトを動かさない（画面とは別の、表示されない文書）。
-  const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
-  const root = doc.documentElement;
+  const root = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
   if (root.nodeName !== "svg") throw new Error("図を SVG として読めません");
   const box = (root.getAttribute("viewBox") ?? "").trim().split(/[\s,]+/).map(Number);
-  if (box.length === 4 && box.every(Number.isFinite) && box[2] > 0 && box[3] > 0) {
-    root.setAttribute("width", String(Math.ceil(box[2])));
-    root.setAttribute("height", String(Math.ceil(box[3])));
-  }
-  root.removeAttribute("style");
-  if (!root.getAttribute("xmlns")) root.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-  return new XMLSerializer().serializeToString(root);
+  const good = box.length === 4 && box.every(Number.isFinite) && box[2] > 0 && box[3] > 0;
+  const [width, height] = good ? [Math.ceil(box[2]), Math.ceil(box[3])] : [300, 150];
+  if (good) { root.setAttribute("width", String(width)); root.setAttribute("height", String(height)); }
+  root.style.removeProperty("max-width");
+  return { svg: new XMLSerializer().serializeToString(root), width, height };
 }
 
-async function renderDiagram(code: string, dark: boolean): Promise<string> {
-  const { default: mermaid } = await import("mermaid");
-  mermaid.initialize({
-    startOnLoad: false,
-    // クリックの動作と、ラベルの HTML を制限する（既定）。
-    securityLevel: "strict",
-    // ラベルを HTML（foreignObject）ではなく SVG の文字で作る: 消毒に頼る所が減り、`<img>` の中でも同じに描ける。
-    htmlLabels: false,
-    flowchart: { htmlLabels: false },
-    // 構文の誤りの図（爆弾の絵）を画面に残さない。誤りはこちらで文として出す。
-    suppressErrorRendering: true,
-    theme: dark ? "dark" : "default",
-  });
-  const id = `mdkit-mermaid-${++seq}`;
-  try {
-    const { svg } = await mermaid.render(id, code);
-    return fitSvg(svg);
-  } finally {
-    // 描くために画面へ一時的に置いた物が残っていれば片付ける。
-    document.getElementById(id)?.remove();
-    document.getElementById(`d${id}`)?.remove();
-  }
-}
+/** 図を、それだけで開ける 1 つの SVG にする。 */
+export const drawSvg = (code: string, dark: boolean): Promise<{ svg: string; width: number; height: number }> => enqueue(async () => {
+  const mermaid = await loadMermaid();
+  return fitSvg((await mermaid.render(`mdkit-mermaid-${++seq}`, code, { config: { theme: dark ? "dark" : "default" } })).svg);
+});
 
 const isDark = () => document.documentElement.classList.contains("dark");
 function watchDark(run: () => void): () => void {
@@ -85,59 +68,91 @@ function watchDark(run: () => void): () => void {
   return () => observer.disconnect();
 }
 
-type Drawn = { code: string; dark: boolean; url: string } | { code: string; dark: boolean; error: string };
+export interface Drawn { code: string; dark: boolean; url: string; figure: Figure }
 
-export function MermaidBlock({ code, onZoom, allowed }: { code: string; onZoom: (url: string) => void; allowed: boolean }) {
+/**
+ * ソースを図にする。描き直す間と、書きかけで図にならない間は、前の図を返し続ける（打つたびに消えて下の本文が動かないように）。
+ */
+export function useDiagram(code: string, allowed: boolean): { drawn: Drawn | null; error: string | null } {
   // テーマを替えたら図も描き直す。直接編集の中の図は別の React の根なので、上から渡さず自分で見る。
   const dark = useSyncExternalStore(watchDark, isDark, () => false);
   const [drawn, setDrawn] = useState<Drawn | null>(null);
+  const [error, setError] = useState<{ code: string; text: string } | null>(null);
   useEffect(() => {
     if (!allowed) return;
     let active = true;
-    let url: string | null = null;
-    enqueue(() => renderDiagram(code, dark)).then(
-      (svg) => {
-        if (!active) return;
-        url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
-        setDrawn({ code, dark, url });
-      },
-      (e) => active && setDrawn({ code, dark, error: e instanceof Error ? e.message : String(e) }),
-    );
-    return () => {
-      active = false;
-      if (url) URL.revokeObjectURL(url);
-    };
+    // 続けて打っている途中の物まで描かない。
+    const timer = setTimeout(() => {
+      drawSvg(code, dark).then(
+        ({ svg }) => {
+          if (!active) return;
+          setDrawn({ code, dark, url: URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" })), figure: measureFigure(svg) });
+          setError(null);
+        },
+        // `message` は何行にもなるので、あれば短い方を出す。
+        (e) => active && setError({ code, text: e?.shortMessage ? `${e.line ? `${e.line} 行目: ` : ""}${e.shortMessage}` : e instanceof Error ? e.message : String(e) }),
+      );
+    }, drawn ? 60 : 0);
+    return () => { active = false; clearTimeout(timer); };
   }, [allowed, code, dark]);
+  useEffect(() => () => { if (drawn) URL.revokeObjectURL(drawn.url); }, [drawn]);
+  return { drawn, error: error?.code === code ? error.text : null };
+}
 
-  const source = (
-    <pre>
-      <code>{code}</code>
-    </pre>
-  );
-  if (!allowed) {
-    return (
-      <div className="mdk-mermaid">
-        <p className="mdk-mermaid-note">図は、画面のスクリプトを止める設定（CSP）が効いている所でだけ描きます。この画面ではコードのまま出します。</p>
-        {source}
-      </div>
-    );
-  }
-  const current = drawn && drawn.code === code && drawn.dark === dark ? drawn : null;
-  if (!current) return <div className="mdk-mermaid mdk-mermaid-wait" aria-label="図を描いています" />;
-  if ("error" in current) {
-    return (
-      <div className="mdk-mermaid">
-        <p className="mdk-mermaid-note">図にできません: {current.error}</p>
-        {source}
-      </div>
-    );
-  }
-  return (
-    <div className="mdk-mermaid">
-      <button type="button" className="mdk-mermaid-figure" title="大きく表示" onClick={() => onZoom(current.url)}>
-        <img src={current.url} alt="Mermaid の図" draggable={false} />
-        <Maximize2 className="mdk-mermaid-zoom" aria-hidden />
-      </button>
+/** 図の絵と、それにぴったり重ねる層。`viewBox` を揃えるので、縮めて出しても位置が合う。 */
+export function DiagramPicture({ drawn, stale, children }: { drawn: Drawn; stale?: boolean; children?: ReactNode }) {
+  return <span className="mdk-mermaid-picture" data-stale={stale || undefined}><img src={drawn.url} alt="Mermaid の図" draggable={false} />{children}</span>;
+}
+
+/** 「書き出す」のメニュー。 */
+export function useExport(code: string, save: SaveFile | null | undefined) {
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const [failed, setFailed] = useState(false);
+  const run = (type: "svg" | "png") => { setFailed(false); exportDiagram(code, type, save ?? undefined).catch(() => setFailed(true)); };
+  const items = [
+    { label: "PNG 画像で保存", title: "資料に貼る画像。背景は白", run: () => run("png") },
+    { label: "SVG で保存", title: "拡大しても粗くならない図。背景は透明", run: () => run("svg") },
+  ];
+  return {
+    can: save !== null, items,
+    open: (event: { currentTarget: Element }) => { const box = event.currentTarget.getBoundingClientRect(); setMenu(menu ? null : { x: box.left, y: box.bottom + 2, anchor: event.currentTarget, sections: [{ title: "図を書き出す", showTitle: true, items }] }); },
+    view: <>{failed && <p className="mdk-diagram-note" role="alert">図を書き出せませんでした。</p>}{menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}</>,
+  };
+}
+
+interface BlockProps {
+  code: string;
+  onZoom: (url: string) => void;
+  allowed: boolean;
+  /** 前のソース。新しく足した図なら空。変更を見せないなら null。 */
+  before?: string | null;
+  /** 隣にソースが出ている画面では、下に出す入口を付けない。 */
+  hasSource?: boolean;
+  /** 図の保存のしかた。null なら、保存できない殻なので入口を出さない。 */
+  save?: SaveFile | null;
+}
+export function MermaidBlock({ code, onZoom, allowed, before = null, hasSource = false, save }: BlockProps) {
+  const { drawn, error } = useDiagram(code, allowed);
+  const [open, setOpen] = useState(false);
+  const now = useSheet(allowed && before !== null ? code : null);
+  const { note, changes } = useDiagramChanges(before, code, now);
+  const output = useExport(code, save);
+  const source = <pre className="mdk-mermaid-source"><code>{code}</code></pre>;
+  const mark = note && <NoteLine note={note} />;
+  if (!allowed) return <div className="mdk-mermaid">{mark}<p className="mdk-mermaid-note">図は、画面のスクリプトを止める設定（CSP）が効いている所でだけ描きます。この画面ではコードのまま出します。</p>{source}</div>;
+  if (error !== null) return <div className="mdk-mermaid">{mark}<p className="mdk-mermaid-note">図にできません: {error}</p>{!hasSource && source}</div>;
+  if (!drawn) return <div className="mdk-mermaid mdk-mermaid-wait" aria-label="図を描いています" />;
+  return <div className="mdk-mermaid">
+    {mark}
+    <div className="mdk-mermaid-corner">
+      {!hasSource && <button type="button" aria-pressed={open} title={open ? "ソースを隠す" : "ソースを下に表示"} aria-label="ソース" onClick={() => setOpen(!open)}><SquareCode aria-hidden /></button>}
+      {output.can && <button type="button" title="PNG・SVG で保存" aria-label="図を書き出す" aria-haspopup="menu" onClick={output.open}><Download aria-hidden /></button>}
+      <button type="button" title="大きく表示" aria-label="大きく表示" onClick={() => onZoom(drawn.url)}><Maximize2 aria-hidden /></button>
     </div>
-  );
+    <button type="button" className="mdk-mermaid-figure" title="大きく表示" onClick={() => onZoom(drawn.url)}>
+      <DiagramPicture drawn={drawn}>{changes && now?.sheet && drawn.code === code && <DiagramMarks figure={drawn.figure} sheet={now.sheet} changed={changes.items} />}</DiagramPicture>
+    </button>
+    {output.view}
+    {open && !hasSource && source}
+  </div>;
 }

@@ -46,9 +46,18 @@ test("消した見出し・コメントは、飛び先や吹き出しとして�
   assert.deepEqual(all(reply, "mdk-del"), []);
 });
 
-test("Mermaid の図は言葉ごとに割らず、図ごと入れ替える", () => {
-  const out = merge('<pre><code class="language-mermaid">graph TD\nA-->B</code></pre>', '<pre><code class="language-mermaid">graph TD\nA-->C</code></pre>');
-  assert.deepEqual(out.children.map((node) => [classes(node)[0], node.children[0].tagName]), [["mdk-del", "pre"], ["mdk-add", "pre"]]);
+test("Mermaid の図は色を重ねず、前のソースを渡す。消した図は一言だけ残す", () => {
+  const figure = (code) => `<pre><code class="language-mermaid">${code}</code></pre>`;
+  const changed = merge(figure("graph TD; A-->B"), figure("sequenceDiagram"));
+  assert.deepEqual([changed.children.length, changed.children[0].tagName, changed.children[0].properties.dataMdkBefore], [1, "pre", "graph TD; A-->B"]);
+  assert.deepEqual([all(changed, "mdk-add"), all(changed, "mdk-del")], [[], []]);
+  assert.equal(merge("", figure("a")).children[0].properties.dataMdkBefore, "");
+  assert.deepEqual(all(merge(figure("a"), ""), "mdk-del"), ["〔Mermaid の図〕"]);
+});
+
+test("消した文字の線は、空白に引かない", () => {
+  const out = merge("<p>ab cd　ef　</p>", "");
+  assert.deepEqual([all(out, "mdk-cut"), all(out, "mdk-del")], [["ab", "cd", "ef"], ["ab cd　ef　"]]);
 });
 
 const random = (() => { let seed = 11; return (n) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n; })();

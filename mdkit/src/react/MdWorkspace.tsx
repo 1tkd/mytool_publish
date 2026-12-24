@@ -1,4 +1,4 @@
-import { Component, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ref, type RefObject, type SyntheticEvent } from "react";
+import { Component, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type Ref, type RefObject, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import type { MdHost, MdSaveBase } from "../host.ts";
 import { normalizeLf } from "../core/text.ts";
@@ -15,6 +15,10 @@ import { prefRanges, readPref, stepPref, usePref, useTextPref, writePref } from 
 import { commentLabels, commentModeOf } from "./comments.ts";
 import { CommentLayer } from "./CommentLayer.tsx";
 import { useZoomInput } from "./zoomInput.ts";
+import { FindBar, type FindBarHandle } from "./FindBar.tsx";
+import { noResult, type Finder } from "./finder.ts";
+import { viewFinder } from "./viewFind.ts";
+import { TableFilters } from "../core/tableFilter.ts";
 import "./mdkit.css";
 
 export type MdMode = "view" | "split" | "rich" | "source";
@@ -26,6 +30,8 @@ export interface MdWorkspaceHandle {
   reveal(line: number): void;
   /** 本文が出てから行う。直接編集は少し遅れてできる。 */
   whenReady(run: () => void): void;
+  openFind(replace: boolean): void;
+  save(): void;
 }
 /** 「変更を表示」。文書ごとではなく端末の好みとして覚える。 */
 export const showsChanges = (raw: string | null) => raw === "shown";
@@ -88,6 +94,39 @@ export function MdWorkspace(props: Props) {
   const value = draft?.text ?? normalizeLf(text);
   const dirty = draft !== null && draft.cleanText !== draft.text;
   const editable = base !== null && !!host.save;
+
+  const [filters] = useState(() => new TableFilters());
+  const [finding, setFinding] = useState<{ replacing: boolean; selected: string } | null>(null);
+  const [found, setFound] = useState(noResult);
+  const findBar = useRef<FindBarHandle>(null);
+  const ownArticle = useRef<HTMLElement>(null);
+  const articleBox = props.articleRef ?? ownArticle;
+  const reader = useRef<ReturnType<typeof viewFinder> | null>(null);
+  const finder = (): Finder | null => {
+    if (mode === "rich") return rich.current?.finder ?? null;
+    if (mode !== "view") return sourceEditor.current?.finder ?? null;
+    return reader.current ??= viewFinder(() => articleBox.current, () => scroller.current, setFound);
+  };
+  useEffect(() => { if (mode !== "view") { reader.current?.dispose(); reader.current = null; } }, [mode]);
+  useEffect(() => () => reader.current?.dispose(), []);
+  const openFind = (replace: boolean) => {
+    // 置き換えは、書ける画面でしかできない。
+    const replacing = replace && editable;
+    if (replacing && mode === "view") props.onModeChange("rich");
+    const inBar = document.activeElement?.closest(".mdk-find-bar"), text = inBar ? "" : window.getSelection()?.toString().trim() ?? "";
+    const selected = text.length <= 200 && !/[\r\n\t]/.test(text) ? text : "";
+    setFinding((now) => ({ replacing: replacing || !!now?.replacing, selected }));
+    findBar.current?.focus(selected);
+  };
+  const closeFind = () => { finder()?.find(null); setFinding(null); if (mode === "rich") rich.current?.focus(); else if (mode === "view") scroller.current?.focus({ preventScroll: true }); else sourceEditor.current?.focus(); };
+  const onFindKey = (event: KeyboardEvent) => {
+    if (event.nativeEvent.isComposing || event.altKey || event.target instanceof Element && event.target.closest("dialog, .mdk-menu")) return;
+    const key = event.key.toLowerCase(), control = event.ctrlKey || event.metaKey;
+    if (control && !event.shiftKey && (key === "f" || key === "h")) openFind(key === "h");
+    else if (key === "f3" && !control) { if (finding) findBar.current?.step(event.shiftKey ? -1 : 1); else openFind(false); }
+    else return;
+    event.preventDefault(); event.stopPropagation();
+  };
 
   const commit = useCallback((next: MdDraft) => {
     live.current = next;
@@ -224,7 +263,7 @@ export function MdWorkspace(props: Props) {
   };
 
   const article = (body: string) => <div ref={scroller} tabIndex={-1} className="mdk-preview-scroll">
-    <article ref={props.articleRef} className="md-body mdk-article"><MarkdownView text={body} before={before} host={host} onHash={onHash} /></article>
+    <article ref={articleBox} className="md-body mdk-article"><MarkdownView text={body} before={before} hasSource={mode === "split"} filters={filters} host={host} onHash={onHash} /></article>
     <CommentLayer mode={comments} />
   </div>;
   const currentText = () => { rich.current?.flush(); return live.current ? draftSaveText(live.current) : normalizeLf(text); };
@@ -236,7 +275,7 @@ export function MdWorkspace(props: Props) {
     } catch { host.notify("変換結果をコピーできませんでした"); }
   };
   const openConvert = () => { currentText(); setConverting(true); };
-  useImperativeHandle(props.ref, () => ({ copyAs: (format) => void copyAs(format), openConvert, position: () => settled.current ?? position() ?? 1, reveal,
+  useImperativeHandle(props.ref, () => ({ copyAs: (format) => void copyAs(format), openConvert, openFind, save: () => void save(), position: () => settled.current ?? position() ?? 1, reveal,
     whenReady: (run) => { if (mode === "rich") rich.current?.whenReady(run); else run(); } }));
   const saveGroup = editable && <div className="mdk-bar-group" role="group" aria-label="保存と下書き">
     {message && <span role="status">{message}</span>}
@@ -245,7 +284,7 @@ export function MdWorkspace(props: Props) {
     <button type="button" disabled={!dirty || saving} onClick={() => setDiscarding(true)}>破棄</button>
   </div>;
   const moved = (event: SyntheticEvent) => { if (!(event.target instanceof Element && event.target.closest(".mdk-savebar"))) settled.current = null; };
-  return <div ref={root} className="mdk-workspace" onWheelCapture={moved} onPointerDownCapture={moved} onKeyDownCapture={moved} onTouchMoveCapture={moved} style={{ "--mdk-text-size": `${textSize}px`, "--mdk-page-width": mode === "split" ? "100%" : `${pageWidth}%` } as CSSProperties} onKeyDown={(event) => {
+  return <div ref={root} className="mdk-workspace" onWheelCapture={moved} onPointerDownCapture={moved} onKeyDownCapture={(event) => { moved(event); onFindKey(event); }} onTouchMoveCapture={moved} style={{ "--mdk-text-size": `${textSize}px`, "--mdk-page-width": mode === "split" ? "100%" : `${pageWidth}%` } as CSSProperties} onKeyDown={(event) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" && !event.nativeEvent.isComposing) {
       event.preventDefault(); void save();
     }
@@ -282,15 +321,17 @@ export function MdWorkspace(props: Props) {
       <span>変更を捨てて、読んだ本文へ戻しますか。</span>
       <button type="button" onClick={discard}>変更を捨てる</button><button type="button" onClick={() => setDiscarding(false)}>戻る</button>
     </div>}
+    {finding && <FindBar ref={findBar} finder={finder} ready={(run) => { if (mode === "rich") rich.current?.whenReady(run); else run(); }} result={found} selected={finding.selected} replacing={finding.replacing} view={`${mode}${wantsChanges}`} onClose={closeFind} onNotice={(text) => host.notify(text)}
+      onReplacing={!editable ? null : (on) => { if (on && mode === "view") props.onModeChange("rich"); setFinding((now) => now && { ...now, replacing: on }); }} />}
     {count && <div className="mdk-changes" role="group" aria-label="変更">
       {count.added || count.removed ? <><del>− 削除 {count.removed} 行</del><ins>＋ 追加 {count.added} 行</ins>
         <button type="button" onClick={() => step(-1)}>↑ 前の変更</button><button type="button" onClick={() => step(1)}>↓ 次の変更</button></> : <span>保存していない変更はありません</span>}
     </div>}
     {mode === "view" ? article(value) : mode === "rich" ? <RichEditor ref={rich} value={value} before={before} host={host} readOnly={!editable}
       onChange={(next) => change(next, "rich")} onNotice={notice} onHash={onHash} onSave={() => void save()} onSource={() => props.onModeChange("source")}
-      scrollerRef={scroller} articleRef={props.articleRef} comments={comments} />
+      scrollerRef={scroller} articleRef={props.articleRef} comments={comments} filters={filters} onFind={setFound} />
       : <div ref={split} className={mode === "split" ? "mdk-split" : "mdk-source-only"} style={{ gridTemplateColumns: mode === "split" ? `${ratio}% 6px minmax(0, 1fr)` : undefined }}>
-        <SourceEditor ref={sourceEditor} value={value} before={before} readOnly={!editable} onChange={(next) => change(next, "source")} onTopLine={mode === "split" ? syncLine : undefined} onSave={() => void save()} />
+        <SourceEditor ref={sourceEditor} value={value} before={before} readOnly={!editable} onChange={(next) => change(next, "source")} onTopLine={mode === "split" ? syncLine : undefined} onSave={() => void save()} onFind={setFound} />
         {mode === "split" && <><div className="mdk-divider" role="separator" aria-label="編集欄の幅" aria-orientation="vertical" aria-valuenow={ratio} tabIndex={0}
           onKeyDown={(e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); setRatio((n) => Math.max(20, Math.min(80, n + (e.key === "ArrowLeft" ? -5 : 5)))); } }}
           onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); e.preventDefault(); }}

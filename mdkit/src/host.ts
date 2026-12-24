@@ -21,4 +21,6 @@ export interface MdHost {
   suggestName?(name: string): Promise<string>;
   /** 今の編集欄へ貼り付ける。画面からクリップボードを読めない殻だけが用意する。 */
   paste?(): Promise<void>;
+  /** 図を画像などのファイルにする。省けば画面のダウンロードに任せ、null ならできない殻として入口を出さない。 */
+  saveFile?: ((name: string, data: Blob) => Promise<void>) | null;
 }

@@ -1,6 +1,6 @@
 import type { Element, ElementContent, Root, RootContent } from "hast";
 import { words } from "../core/diff.ts";
-import { diffUnits, type Op, type Token, type Unit, type WordOp } from "../core/treeDiff.ts";
+import { DIAGRAM, diffUnits, type Op, type Token, type Unit, type WordOp } from "../core/treeDiff.ts";
 
 type Item = ElementContent;
 /** 文字 1 語か、分けられない要素。`path` は外側から順の、文字を包む要素（強調・リンクなど）。 */
@@ -38,7 +38,12 @@ function unitsOf(nodes: Item[], keepBlank = false): Unit<Ref>[] {
   for (const node of nodes) {
     if (node.type !== "element" || !BLOCK.has(node.tagName)) { run.push(node); continue; }
     close();
-    const whole = node.tagName === "hr" || isDiagram(node);
+    if (isDiagram(node)) {
+      const text = textOf(node);
+      units.push({ key: keyOf(node), type: DIAGRAM, text, ref: { element: node }, children: [{ key: text, type: "", text, ref: {}, tokens: [] }] });
+      continue;
+    }
+    const whole = node.tagName === "hr";
     units.push({ key: keyOf(node), type: node.tagName, text: textOf(node), ref: { element: node }, ...(whole ? {} : { children: unitsOf(node.children, node.tagName === "pre") }) });
   }
   close();
@@ -48,10 +53,18 @@ function unitsOf(nodes: Item[], keepBlank = false): Unit<Ref>[] {
 /** 消した物は、行の位置・見出しの番号・コメントの印として働かせない。 */
 function dead(node: Item): Item {
   if (isComment(node)) return { type: "text", value: `〔コメント: ${textOf(node)}〕` };
+  if (node.type === "text") return struck(node.value);
   if (node.type !== "element") return node;
+  if (isDiagram(node)) return { type: "element", tagName: "p", properties: {}, children: [{ type: "text", value: "〔Mermaid の図〕" }] };
   const properties = Object.fromEntries(Object.entries(node.properties).filter(([name]) => !/^(id|data-line|dataLine)$/.test(name)));
   return { type: "element", tagName: node.tagName, properties, children: node.children.map(dead) };
 }
+/** 消した文字。空白には線を引かないので、言葉ごとに包む。 */
+function struck(text: string): Item {
+  return { type: "element", tagName: "span", properties: {}, children: text.split(/(\s+)/).filter(Boolean).map((part) => part.trim() ? { type: "element", tagName: "span", properties: { className: ["mdk-cut"] }, children: [{ type: "text", value: part }] } : { type: "text", value: part }) };
+}
+/** 図は色を重ねず、前のソースを渡して印だけを付けさせる。 */
+const compared = (node: Element, before: string): Element => ({ ...node, properties: { ...node.properties, dataMdkBefore: before } });
 type Kind = "add" | "del";
 function marked(kind: Kind, node: Element): Element {
   const className = [`mdk-${kind}`];
@@ -94,10 +107,12 @@ function inline(ops: WordOp<Ref>[]): Item[] {
 function render(ops: Op<Ref>[]): Item[] {
   return ops.flatMap((op): Item[] => {
     if (op.kind === "words") return inline(op.ops);
+    if (op.kind === "into" && op.now.type === DIAGRAM) return [compared(op.now.ref.element!, op.old.text)];
     if (op.kind === "into") return [{ ...op.now.ref.element!, children: render(op.ops) }];
     const unit = op.kind === "del" ? op.old : op.now;
     if (unit.tokens) return inline(unit.tokens.map((token) => ({ kind: op.kind, token })));
     const element = unit.ref.element!;
+    if (op.kind === "add" && unit.type === DIAGRAM) return [compared(element, "")];
     return [op.kind === "same" ? element : marked(op.kind, op.kind === "del" ? dead(element) as Element : element)];
   });
 }
