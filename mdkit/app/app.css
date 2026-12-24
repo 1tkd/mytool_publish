@@ -7,9 +7,25 @@ html, body, #root { margin: 0; height: 100%; overflow: hidden; }
 .mdk-app button:hover:enabled, .mdk-app button[aria-pressed=true] { background: var(--accent); }
 .mdk-app button:disabled { opacity: .45; cursor: default; }
 .mdk-app input { background: var(--background); border: 1px solid var(--border); border-radius: 4px; padding: .3rem; }
-.mdk-app-bar { display: flex; align-items: center; gap: .4rem; padding: .5rem; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.mdk-app-bar { display: flex; align-items: center; gap: .4rem; padding: .3rem .5rem; border-bottom: 1px solid var(--border); }
 .mdk-app-filename { flex: 1; min-width: 7rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-inline: .5rem; }
-.mdk-app-bar [role=group] { display: flex; gap: .2rem; }
+.mdk-app-save { display: flex; font-size: .85rem; }
+.mdk-menubar { display: flex; }
+.mdk-app .mdk-menubar button { border-color: transparent; }
+.mdk-app .mdk-menubar button[aria-expanded=true] { background: var(--accent); }
+.mdk-app-side-column { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--muted); }
+.mdk-app-side-column .mdk-app-tree { flex: 1; min-height: 4rem; }
+.mdk-divider-row { flex: 0 0 6px; border-inline: 0; border-block: 1px solid var(--border); cursor: row-resize; }
+.mdk-app-panel { flex-shrink: 0; max-height: 70%; overflow: auto; }
+.mdk-view-panel { padding: .5rem .75rem; font-size: .85rem; }
+.mdk-view-panel h2 { margin: .4rem 0 .25rem; color: var(--muted-foreground); font-size: .8rem; font-weight: 600; }
+.mdk-choice { display: grid; grid-template-columns: repeat(3, 1fr); gap: .25rem; }
+.mdk-choice-2 { grid-template-columns: repeat(2, 1fr); }
+.mdk-app .mdk-choice button { padding-inline: .2rem; }
+.mdk-app .mdk-choice button[aria-pressed=true] { border-color: var(--ring); font-weight: 600; }
+.mdk-view-panel .mdk-setting { grid-template-columns: 1fr auto auto; gap: .1rem .5rem; padding: .5rem 0 0; }
+.mdk-view-panel .mdk-setting input { grid-area: 2 / 1 / auto / -1; min-width: 0; }
+.mdk-app .mdk-view-panel .mdk-setting button { padding: 0 .4rem; font-size: .75rem; }
 .mdk-app-notice { display: flex; align-items: center; gap: .5rem; padding: .4rem .75rem; background: var(--muted); border-bottom: 1px solid var(--border); white-space: pre-wrap; font-size: .85rem; }
 .mdk-app-notice span { flex: 1; }
 .mdk-app-body { display: grid; flex: 1; min-height: 0; }
@@ -37,4 +53,5 @@ html, body, #root { margin: 0; height: 100%; overflow: hidden; }
 .mdk-setting small { color: var(--muted-foreground); }
 .mdk-setting input[type="range"] { width: 100%; padding: 0; }
 .mdk-setting output { text-align: right; font-variant-numeric: tabular-nums; }
+.mdk-setting input[type="text"] { grid-column: 2 / -1; width: 100%; }
 .mdk-setting select { grid-column: 2 / -1; font: inherit; color: inherit; background: var(--background); border: 1px solid var(--border); border-radius: 4px; padding: .3rem; }

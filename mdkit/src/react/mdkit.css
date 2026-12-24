@@ -13,8 +13,7 @@
 .mdk-message > span:first-child { flex: 1; }
 .mdk-toolbar { gap: .1rem; }
 .mdk-tool { display: inline-flex; align-items: center; justify-content: center; width: 1.9rem; height: 1.9rem; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
-.mdk-tool svg { width: 90%; height: 90%; flex-shrink: 0; }
-.mdk-tool-group { display: flex; flex-wrap: wrap; margin-left: auto; }
+.mdk-tool svg { width: 80%; height: 80%; flex-shrink: 0; }
 .mdk-toolbar select, .mdk-insert-form input { border: 1px solid var(--border, #d8dee4); border-radius: 4px; background: var(--background, #fff); padding: .25rem; min-width: 0; }
 .mdk-insert-form input { flex: 1; }
 .mdk-split { display: grid; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
@@ -82,3 +81,51 @@
 .mdk-menu-icon { display: inline-flex; width: 1.4rem; height: 1.4rem; flex-shrink: 0; }
 .mdk-menu-icon svg { width: 100%; height: 100%; }
 .mdk-menu kbd { margin-left: auto; padding-left: 1.5rem; color: var(--muted-foreground, #57606a); font: inherit; font-size: .9em; }
+.mdk-menu-title { padding: .2rem .8rem; color: var(--muted-foreground, #57606a); font-size: .85em; }
+.mdk-tools { display: flex; flex-shrink: 0; gap: .1rem; padding-inline: .3rem; border-left: 1px solid var(--border, #d8dee4); }
+.mdk-toolbar select { margin-right: .3rem; }
+.mdk-tool[aria-pressed="true"] { background: var(--accent, #eaeef2); outline: 1px solid var(--border, #d8dee4); }
+.mdk-switch { display: inline-flex; }
+.mdk-savebar .mdk-switch button { border-radius: 0; margin-left: -1px; }
+.mdk-savebar .mdk-switch button:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
+.mdk-savebar .mdk-switch button:last-child { border-radius: 0 4px 4px 0; }
+.mdk-savebar button[aria-pressed="true"] { background: var(--accent, #eaeef2); font-weight: 600; }
+/* コメント。文字は属性に持ち、見せ方だけを CSS で替える。 */
+.mdk-comment { --c: var(--mdk-comment, #b7791f); cursor: pointer; user-select: none; }
+.mdk-comment::before { content: ""; display: inline-block; box-sizing: border-box; width: 1em; height: .8em; margin: 0 .15em; vertical-align: -.05em; border: 1.5px solid var(--c); border-radius: 4px 4px 4px 0; background: color-mix(in srgb, var(--c) 30%, transparent); }
+.mdk-comment::after { content: attr(data-mdk-talk); font-size: .85em; font-style: italic; font-weight: 400; white-space: pre-wrap; }
+.mdk-comment:not([data-comments="balloon"] *) { box-decoration-break: clone; -webkit-box-decoration-break: clone; padding: .05em .35em .05em .1em; border: 1px dashed var(--c); border-radius: 4px; background: color-mix(in srgb, var(--c) 14%, transparent); }
+[data-comments="balloon"] .mdk-comment::after { content: none; }
+[data-comments="hidden"] :is(.mdk-comment, .mdk-comment-only) { display: none; }
+.mdk-comment-active::before { background: var(--c); }
+.mdk-comment-only { margin-bottom: 1em; }
+.mdk-preview-scroll, .mdk-rich-scroll { position: relative; }
+/* 色は層に塗る。スクロールする欄の地に塗ると、スクロールバーの幅だけ境目がずれる。 */
+.mdk-has-balloons > .mdk-comments { background: linear-gradient(var(--muted, #f1f3f5), var(--muted, #f1f3f5)) right / var(--mdk-comment-width) 100% no-repeat; }
+.mdk-has-balloons { padding-right: var(--mdk-comment-width); }
+.mdk-comment-resize { position: absolute; inset-block: 0; right: calc(var(--mdk-comment-width) - 5px); width: 9px; pointer-events: auto; cursor: col-resize; touch-action: none; border-inline: 4px solid transparent; background: var(--border, #d8dee4) content-box; }
+.mdk-comment-resize:is(:hover, :focus-visible, :active) { background: var(--mdk-comment, #b7791f) content-box; outline: none; }
+.mdk-comments { position: absolute; inset: 0 0 auto; pointer-events: none; z-index: 2; font: .85rem/1.5 system-ui, sans-serif; }
+.mdk-comments > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.mdk-comments > svg > path { fill: none; stroke: var(--mdk-comment, #b7791f); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.mdk-comment-card { position: absolute; right: .75rem; display: flex; align-items: flex-start; box-sizing: border-box; width: min(calc(var(--mdk-comment-width, 280px) - 1.6rem), 34rem); pointer-events: auto; border: 1px solid var(--border, #d8dee4); border-left: 3px solid var(--mdk-comment, #b7791f); border-radius: 6px; color: var(--foreground, #1f2328); background: var(--background, #fff); box-shadow: 0 1px 4px #0002; }
+.mdk-comment-card:focus-within { border-color: var(--mdk-comment, #b7791f); box-shadow: 0 2px 10px #0004; }
+[data-comments="inline"] .mdk-comment-card { right: auto; }
+.mdk-comment-turns { flex: 1; min-width: 0; }
+.mdk-comment-who { display: flex; align-items: center; gap: .5rem; padding: .2rem .5rem 0; color: var(--muted-foreground, #57606a); font-size: .75rem; }
+.mdk-comment-who::before, .mdk-comment-who::after { content: ""; flex: 1; border-top: 1px dashed var(--border, #d8dee4); }
+.mdk-comment-time { padding: 0 .5rem .2rem; color: var(--muted-foreground, #57606a); font-size: .68rem; line-height: 1.2; text-align: right; opacity: .75; }
+.mdk-comment-card textarea, .mdk-comment-text { display: block; width: 100%; box-sizing: border-box; padding: .35rem .5rem; border: 0; outline: none; resize: none; color: inherit; background: transparent; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; field-sizing: content; }
+.mdk-comments .mdk-comment-card button { flex-shrink: 0; width: 1.5rem; height: 1.5rem; margin: .2rem; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted-foreground, #57606a); cursor: pointer; }
+.mdk-comment-card button svg { width: 90%; height: 90%; }
+.mdk-menu { max-width: min(40rem, calc(100vw - 8px)); }
+.mdk-menu button > span:not(.mdk-menu-icon) { white-space: nowrap; }
+.mdk-menu kbd { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mdk-toolbar-box { flex-shrink: 0; container-type: inline-size; }
+.mdk-tools-end { display: flex; margin-left: auto; }
+.mdk-tools-end > :first-child { border-left: 0; }
+.mdk-not-in-cell { display: contents; }
+.mdk-tools.mdk-not-in-cell { display: flex; }
+/* 幅が足りないときは、セルに置けない物を引っ込めて表の道具の場所を空ける。折り返すと、表に入るたびに本文が上下にずれる。 */
+@container (max-width: 66rem) { .mdk-toolbar[data-context] .mdk-not-in-cell { display: none; } }
+.mdk-menu button:disabled { opacity: .45; cursor: default; }

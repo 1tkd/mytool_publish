@@ -14,6 +14,8 @@ export interface AppHost extends MdHost {
   creationFolder: string | null;
   openFileDialog(): Promise<AppDocument | null>;
   openFolderDialog(): Promise<boolean>;
+  /** 覚えたパスのフォルダを開く。パスを扱える殻だけが用意する。 */
+  openFolder?(path: string): Promise<void>;
   list(folder: string): Promise<TreeEntry[]>;
   read(id: string): Promise<AppDocument>;
   setDocument(doc: AppDocument): void;

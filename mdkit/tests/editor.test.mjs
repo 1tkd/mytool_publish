@@ -15,6 +15,11 @@ import { preserveUnchanged } from "../src/core/preserve.ts";
 import { destinationOf, followLink } from "../src/react/links.ts";
 import { richHeadings } from "../src/react/richHeadings.ts";
 import { stringLength } from "../src/core/markdown.ts";
+import { breakInCell, handleCellEnter, toggleCodeBlock } from "../src/react/blockCommands.ts";
+import { addComment, editComment, removeComment } from "../src/react/comments.ts";
+import { addReply, authorName, commentHtml, commentText, formatTalk, parseTalk, talkText, timeStamp } from "../src/core/comments.ts";
+import { convert } from "../src/core/formats/index.ts";
+import { parseRecent, withRecent } from "../app/recent.ts";
 import { prefOf } from "../src/react/prefs.ts";
 import { themeOf, themes } from "../app/themes.ts";
 import { closeEmptyGap, gapFrom, gapPositions, openGap, richGaps } from "../src/react/richGaps.ts";
@@ -253,4 +258,121 @@ test("行・列の追加は、列の揃えを保ち、足したセルへ入る",
     assert.equal(f.view.state.doc.firstChild.child(1).child(1).textContent, "列");
     assert.match(f.text(), /\n\| -+ \| -+ \| :-+: \|\n/);
   } finally { await f.editor.destroy(); }
+});
+
+const at = (f, text, end = true) => { let found; f.view.state.doc.descendants((node, pos) => { if (node.isText && node.text.includes(text)) found = pos + node.text.indexOf(text) + (end ? text.length : 0); }); f.view.dispatch(f.view.state.tr.setSelection(TextSelection.create(f.view.state.doc, found))); };
+const memo = (f, text) => { const { tr, at: pos } = addComment(f.view.state); f.view.dispatch(tr); f.view.dispatch(editComment(f.view.state, pos, text)); return pos; };
+
+test("表の中の Enter はセルの改行になり、<br> で保存して読み戻せる", async () => {
+  const f = await fixture("| A | B |\n| --- | --- |\n| あい | 2 |\n");
+  try {
+    at(f, "あ");
+    let prevented = false;
+    f.view.editable = true;
+    const key = (more = {}) => handleCellEnter(f.view, { key: "Enter", keyCode: 13, preventDefault() { prevented = true; }, ...more });
+    assert.equal(key({ isComposing: true }), false); assert.equal(key({ keyCode: 229 }), false); assert.equal(key({ ctrlKey: true }), false);
+    assert.equal(prevented, false);
+    assert.equal(key(), true); assert.equal(prevented, true);
+    assert.match(f.text(), /\| あ<br>い \|/);
+    const g = await fixture(f.text());
+    try { assert.equal(g.text(), f.text()); assert.deepEqual(g.view.state.doc.toJSON(), f.view.state.doc.toJSON()); } finally { await g.editor.destroy(); }
+  } finally { await f.editor.destroy(); }
+});
+
+test("表の外の Enter は触らず、<br /> と書いた表は触らなければ元の綴りのまま", async () => {
+  const source = "前\n\n| A |\n| --- |\n| 1<br />2 |\n";
+  const f = await fixture(source);
+  try {
+    at(f, "前"); assert.equal(breakInCell(f.view.state), null);
+    f.view.dispatch(f.view.state.tr.insertText("文"));
+    assert.equal(preserveUnchanged(source, f.text()), source.replace("前", "前文"));
+  } finally { await f.editor.destroy(); }
+});
+
+test("コードブロックは文字に戻せて、並んだ段落は 1 つのコードブロックになる", async () => {
+  const f = await fixture("```js\na = 1\nb = 2\n\nc\n```\n");
+  try {
+    at(f, "b");
+    f.view.dispatch(toggleCodeBlock(f.view.state));
+    assert.equal(f.text(), "a = 1\\\nb = 2\n\nc\n");
+    f.view.dispatch(f.view.state.tr.setSelection(TextSelection.create(f.view.state.doc, 1, f.view.state.doc.content.size - 1)));
+    f.view.dispatch(toggleCodeBlock(f.view.state));
+    assert.equal(f.text(), "```\na = 1\nb = 2\nc\n```\n");
+  } finally { await f.editor.destroy(); }
+});
+
+test("コメントは文の途中・行の先頭・表・コードの後ろのどこに足しても、読み直して同じコメントに戻る", async () => {
+  const text = "要確認 | 案\n- 項目\n\n# 次 --> 終";
+  for (const [source, where, end] of [["前の**太字**後ろ\n", "前の", true], ["先頭の**太字**\n", "先頭", false], ["一行目\n二行目の**太字**\n", "二行目", false],
+    ["| A | B |\n| --- | --- |\n| 値 | 2 |\n", "値", true], ["| A |\n| --- |\n| 値 |\n", "値", false], ["- 項目**太字**\n- 次\n", "項目", false], ["# 見出し\n", "見出し", false], ["```\ncode\n```\n\n後\n", "code", true]]) {
+    const f = await fixture(source);
+    try {
+      at(f, where, end); memo(f, text);
+      const g = await fixture(f.text());
+      try {
+        const notes = [];
+        g.view.state.doc.descendants((node) => { if (node.type.name === "html") notes.push(commentText(node.attrs.value)); });
+        assert.deepEqual(notes, ["要確認 | 案\n- 項目\n# 次 → 終"], `${source} => ${f.text()}`);
+        assert.equal(g.text(), f.text());
+        for (const mark of ["太字"]) if (source.includes(mark)) assert.ok(JSON.stringify(g.view.state.doc.toJSON()).includes('"strong"'), f.text());
+      } finally { await g.editor.destroy(); }
+    } finally { await f.editor.destroy(); }
+  }
+});
+
+test("コメントの前の文字を消して行の先頭に来ても、後ろの文を巻き込まない", async () => {
+  const f = await fixture("前<!-- メモ -->後ろの**太字**\n");
+  try {
+    at(f, "前", false); f.view.dispatch(f.view.state.tr.delete(1, 2));
+    assert.equal(f.text(), "後ろの**太字**<!-- メモ -->\n");
+  } finally { await f.editor.destroy(); }
+});
+
+test("コメントを消すと、コメントだけの行は行ごと消える", async () => {
+  const f = await fixture("前\n\n<!-- メモ -->\n\n後<!-- 二つ目 -->\n");
+  try {
+    const spots = () => { const found = []; f.view.state.doc.descendants((node, pos) => { if (node.type.name === "html") found.push(pos); }); return found; };
+    f.view.dispatch(removeComment(f.view.state, spots()[0])); f.view.dispatch(removeComment(f.view.state, spots()[0]));
+    assert.equal(f.text(), "前\n\n後\n");
+  } finally { await f.editor.destroy(); }
+});
+
+test("コメントだけの HTML だけをコメントとして読み、変換先には出さない", () => {
+  assert.equal(commentText("<!-- a --> b"), null); assert.equal(commentText("<!-- a --><!-- b -->"), null); assert.equal(commentText("<div>"), null);
+  assert.equal(commentText(commentHtml("")), "");
+  for (const format of ["redmine", "textile"]) {
+    const result = convert("前<!-- 内緒 -->後\n\n<!-- 内緒 -->\n", "markdown", format);
+    assert.doesNotMatch(result.text, /内緒|<!--/); assert.ok(result.warnings.some((item) => item.includes("コメント")));
+  }
+});
+
+test("コメントの名札 @_[名前](時刻) で発言に分かれ、同じ形に書き戻る", () => {
+  const source = "@_[山田](2026-12-24 15:00)\nこれって\n二行目\n@_[AI](2026-12-24 15:02)\nそれは\n@_[山田]\nOK";
+  const turns = parseTalk(commentText(commentHtml(source)));
+  assert.deepEqual(turns, [{ name: "山田", time: "2026-12-24 15:00", text: "これって\n二行目" }, { name: "AI", time: "2026-12-24 15:02", text: "それは" }, { name: "山田", time: "", text: "OK" }]);
+  assert.equal(formatTalk(turns), source);
+  assert.equal(talkText(source, "山田"), "これって\n二行目\n---- AI ----\nそれは\n---- 自分 ----\nOK");
+  assert.equal(talkText("@_[AI]\n指摘", "山田"), "---- AI ----\n指摘");
+  // 手で書いた生の改行・字下げ・括弧なしの名前も読める
+  assert.deepEqual(parseTalk(commentText("<!--\n  @_[A B](1:00)\n  問い\n\n  @_AI(1:02)\n  答え\n-->")).map((turn) => [turn.name, turn.time, turn.text]), [["A B", "1:00", "問い"], ["AI", "1:02", "答え"]]);
+});
+
+test("名札の無いメモと、文の続く名札は発言者にせず、返信したときに会話になる", () => {
+  assert.equal(formatTalk(parseTalk("ただのメモ")), "ただのメモ");
+  assert.equal(parseTalk("@_[AI] ここを直して")[0].name, null); assert.equal(parseTalk("@_AI")[0].name, null);
+  const replied = addReply(parseTalk("ただのメモ"), "山田");
+  assert.equal(formatTalk(replied), "@_[山田]\nただのメモ");
+  assert.equal(addReply(replied, "山田"), replied);
+  replied[1].text = "続き"; assert.equal(formatTalk(replied), "@_[山田]\nただのメモ\n@_[山田]\n続き");
+  assert.equal(formatTalk(parseTalk("")), "");
+  assert.equal(authorName(" 山[田](営業)|\n"), "山田営業"); assert.equal(authorName(" "), "me"); assert.equal(authorName(null), "me");
+  assert.equal(timeStamp(new Date(2026, 0, 2, 3, 4)), "2026-01-02 03:04");
+});
+
+test("最近の一覧は新しい順で、同じ物を重ねず、種類ごとに 10 件まで", () => {
+  let list = parseRecent("こわれた");
+  assert.deepEqual(list, []);
+  for (let i = 0; i < 12; i++) list = withRecent(list, { kind: "file", path: `X:\\a\\${i}.md` });
+  list = withRecent(withRecent(list, { kind: "folder", path: "X:\\a" }), { kind: "file", path: "x:\\A\\5.MD" });
+  assert.equal(list.length, 11); assert.equal(list[0].path, "x:\\A\\5.MD"); assert.equal(list.filter((item) => /5\.md$/i.test(item.path)).length, 1);
 });

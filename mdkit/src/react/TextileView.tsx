@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useState, type RefObject } from "react";
+import { useEffect, useMemo, useState, type Ref, type RefObject } from "react";
 import type { MdHost } from "../host.ts";
 import { convert } from "../core/formats/index.ts";
 import { validName } from "../core/names.ts";
-import { MdWorkspace } from "./MdWorkspace.tsx";
+import { MdWorkspace, type MdWorkspaceHandle } from "./MdWorkspace.tsx";
 
-export function TextileView({ id, name, text, host, onHash, scrollerRef, articleRef, wheelTextSize }: {
+export function TextileView({ id, name, text, host, onHash, scrollerRef, articleRef, wheelTextSize, bar, ref }: {
   id: string; name: string; text: string; host: MdHost; onHash(hash: string): boolean;
   scrollerRef?: RefObject<HTMLDivElement | null>; articleRef?: RefObject<HTMLElement | null>; wheelTextSize?: boolean;
+  bar?: HTMLElement | null; ref?: Ref<MdWorkspaceHandle>;
 }) {
   const result = useMemo(() => {
     try { return convert(text, "textile", "markdown"); }
@@ -43,7 +44,7 @@ export function TextileView({ id, name, text, host, onHash, scrollerRef, article
       <button type="submit" disabled={saving}>新しいファイルに保存</button><button type="button" onClick={() => setShowName(false)}>戻る</button>
     </form>}
     {message && <div className="mdk-message" role="status">{message}</div>}
-    <MdWorkspace id={id} text={result.text} base={null} host={host} mode="view" onModeChange={() => {}}
+    <MdWorkspace ref={ref} bar={bar} id={id} text={result.text} base={null} host={host} mode="view" onModeChange={() => {}}
       onHash={onHash} scrollerRef={scrollerRef} articleRef={articleRef} wheelTextSize={wheelTextSize} />
   </div>;
 }

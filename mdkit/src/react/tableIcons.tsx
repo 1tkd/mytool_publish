@@ -10,6 +10,9 @@ const row = <><rect x="3" y="2" width="18" height="11" rx="1" /><path d="M3 7.5h
 const minus = <path d="M15 21.7h7" strokeWidth={2.5} />;
 const frame = <rect x="2" y="1" width="20" height="16" rx="1" />;
 
+/** 引用。字下げした文の左に縦長の帯があり、画面での引用と同じ形。 */
+export const QuoteIcon = (props: IconProps) => <Base {...props}><rect x="2" y="3" width="3.5" height="18" rx=".5" fill="currentColor" stroke="none" /><path d="M10 6h12M10 12h12M10 18h8" /></Base>;
+
 export const tableIcons: Record<TableEdit, (props: IconProps) => React.JSX.Element> = {
   "row-above": (props) => <Base {...props}><g transform="matrix(1 0 0 -1 0 24)">{row}</g></Base>,
   "row-below": (props) => <Base {...props}>{row}</Base>,

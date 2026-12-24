@@ -3,7 +3,7 @@ import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import remarkFrontmatter from "remark-frontmatter";
 import remarkStringify from "remark-stringify";
-import type { Root } from "mdast";
+import type { PhrasingContent, Root, RootContent } from "mdast";
 
 /** 等幅で読む表の桁数。結合文字は幅を持たず、東アジアの全角は 2 桁とする。 */
 export function stringLength(value: string): number {
@@ -23,6 +23,15 @@ export function stringLength(value: string): number {
 
 declare module "mdast" {
   interface RootContentMap { toml: { type: "toml"; value: string; position?: Root["position"] } }
+}
+
+/** 表のセルの直下の文字を差し替える。 */
+export function visitCells(tree: Root, change: (node: PhrasingContent) => PhrasingContent): void {
+  const visit = (node: Root | RootContent) => {
+    if (node.type === "tableCell") node.children = node.children.map(change);
+    else if ("children" in node) node.children.forEach(visit);
+  };
+  visit(tree);
 }
 
 // 表示用の CJK 変換を掛けない。編集で日本語の元の改行を失わないため。

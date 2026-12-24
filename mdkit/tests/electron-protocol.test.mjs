@@ -27,6 +27,7 @@ test("Electron の殻は窓を隔離し、dist の外と未登録の画像を配
       this.webContents.mainFrame = { url: "mdkit://app/index.html" };
       this.webContents.setWindowOpenHandler = (fn) => { this.openWindow = fn; };
     }
+    setMenuBarVisibility(shown) { this.menuShown = shown; }
     async loadURL(url) { this.url = url; }
   }
   const app = new EventEmitter();

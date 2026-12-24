@@ -51,6 +51,8 @@ function handlers() {
 async function createWindow() {
   win = new BrowserWindow({ width: 1280, height: 860, minWidth: 780, minHeight: 480, title: 'mdkit',
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, devTools: !app.isPackaged } });
+  // 画面が自分のメニューバーを持つ。Electron の物は、キー（F11・コピーなど）のために残して隠す。
+  win.setMenuBarVisibility(false);
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-attach-webview', (event) => event.preventDefault());

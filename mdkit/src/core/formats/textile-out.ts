@@ -1,3 +1,4 @@
+import { commentText } from "../comments.ts";
 import type { Nodes, Root } from "mdast";
 
 export function escapeHtml(text: string): string {
@@ -63,7 +64,10 @@ export function textileOut(tree: Root, redmine: boolean, warnings: string[]): st
         return def ? `!${def.url}(${escapeHtml(node.alt ?? "")})!` : literal(node.alt ?? "");
       }
       case "footnoteReference": warn("脚注は本文の後ろの注に変換する"); return `[${node.identifier}]`;
-      case "html": warn("生の HTML は変換先でも HTML として残す"); return node.value;
+      case "html":
+        // 相談用のメモが、貼り付けた先で人目に触れないようにする。
+        if (commentText(node.value) !== null) { warn("コメントは変換先に含めない"); return ""; }
+        warn("生の HTML は変換先でも HTML として残す"); return node.value;
       default: return children(node);
     }
   }

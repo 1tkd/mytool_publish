@@ -6,6 +6,8 @@ export const prefRanges = {
   pageWidth: { min: 30, max: 100, step: 5, initial: 100 },
   /** 本文の文字の大きさ（px） */
   textSize: { min: 10, max: 32, step: 1, initial: 16 },
+  /** 吹き出しの列の幅（px） */
+  commentWidth: { min: 180, max: 560, step: 20, initial: 280 },
   /** 画面全体の拡大（%）。exe だけが使う。ブラウザは自分のズームを持つ。 */
   zoom: { min: 50, max: 300, step: 10, initial: 100 },
 } as const;

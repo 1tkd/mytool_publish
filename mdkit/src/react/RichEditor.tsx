@@ -4,7 +4,7 @@ import type { Ctx } from "@milkdown/kit/ctx";
 import {
   commonmark, turnIntoTextCommand, wrapInHeadingCommand, toggleStrongCommand, toggleEmphasisCommand,
   toggleInlineCodeCommand, toggleBulletListCommand, toggleOrderedListCommand, toggleBlockquoteCommand,
-  setLinkCommand, insertImageCommand, createCodeBlockCommand, insertHrCommand, headingIdGenerator,
+  setLinkCommand, insertImageCommand, insertHrCommand, headingIdGenerator,
 } from "@milkdown/kit/preset/commonmark";
 import {
   gfm, toggleStrikethroughCommand, toggleTaskListCommand, insertTableCommand, taskCheckboxPlugin,
@@ -17,15 +17,19 @@ import { Plugin, TextSelection } from "@milkdown/kit/prose/state";
 import { isInTable } from "@milkdown/kit/prose/tables";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import {
-  Bold, Italic, Strikethrough, Code, List, ListOrdered, ListTodo, Quote, Table2, Link,
-  Image, SquareCode, Workflow, Minus, Undo2, Redo2, Scissors, Copy, ClipboardPaste,
+  Bold, Italic, Strikethrough, Code, List, ListOrdered, ListTodo, Table2, Link,
+  Image, SquareCode, Workflow, Minus, Undo2, Redo2, Scissors, Copy, ClipboardPaste, MessageSquarePlus, MessageSquareReply,
 } from "lucide-react";
 import { matterNodes, configureRichMarkdown } from "./richMarkdown.ts";
 import type { MdHost } from "../host.ts";
 import { editTable, previewTableEdit, tablePreview, type TableEdit } from "./tableCommands.ts";
-import { tableIcons } from "./tableIcons.tsx";
+import { QuoteIcon, tableIcons } from "./tableIcons.tsx";
+import { handleCellEnter, inCodeBlock, toggleCodeBlock } from "./blockCommands.ts";
+import { addComment, commentLines, commentModeOf, editComment, removeComment, type CommentMode } from "./comments.ts";
+import { CommentLayer, type CommentLayerHandle } from "./CommentLayer.tsx";
+import { readPref, writePref } from "./prefs.ts";
 import { ContextMenu, type MenuItem, type MenuState } from "./ContextMenu.tsx";
-import { richViews } from "./richViews.tsx";
+import { commentPositions, richViews } from "./richViews.tsx";
 import { richHeadings } from "./richHeadings.ts";
 import { closeEmptyGap, enterGap, gapAtEvent, handleGapKey, richGaps } from "./richGaps.ts";
 import { ZoomView } from "./MarkdownView.tsx";
@@ -41,6 +45,7 @@ interface Props {
   onSave(): void;
   onNotice(text: string): void;
   onSource?(): void;
+  comments: CommentMode;
   scrollerRef?: RefObject<HTMLDivElement | null>;
   articleRef?: RefObject<HTMLElement | null>;
   ref?: Ref<RichEditorHandle>;
@@ -53,6 +58,9 @@ function settle(ctx: Ctx): void {
   if (close) view.dispatch(close);
   ctx.get(listenerCtx).flush();
 }
+
+/** 段落の種類の選択肢で、コードブロックを表す値。 */
+const CODE = -1;
 
 const tableEdits: [TableEdit, string][] = [
   ["row-above", "行を上に追加"], ["row-below", "行を下に追加"], ["col-left", "列を左に追加"], ["col-right", "列を右に追加"],
@@ -75,12 +83,15 @@ export function RichEditor(props: Props) {
   const [error, setError] = useState<string | null>(null);
   const [inTable, setInTable] = useState(false);
   const [heading, setHeading] = useState(0);
+  const comments = useRef<CommentLayerHandle>(null);
+  const [inComment, setInComment] = useState(false);
   const [form, setForm] = useState<"link" | "image" | null>(null);
   const [url, setUrl] = useState("");
   const [alt, setAlt] = useState("");
   const [zoom, setZoom] = useState<string | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const refresh = useRef<() => void>(() => {});
+  const commentRef = useRef<() => void>(() => {});
   useImperativeHandle(props.ref, () => ({ flush: () => { editor.current?.action(settle); } }), []);
 
   useEffect(() => {
@@ -103,7 +114,7 @@ export function RichEditor(props: Props) {
       if (!active) return;
       const state = ctx.get(editorViewCtx).state;
       setInTable(isInTable(state));
-      setHeading(state.selection.$from.parent.type.name === "heading" ? state.selection.$from.parent.attrs.level : 0);
+      setHeading(state.selection.$from.parent.type.name === "heading" ? state.selection.$from.parent.attrs.level : inCodeBlock(state) ? CODE : 0);
       views.refresh();
     };
     const startingValue = current.current.value;
@@ -120,8 +131,9 @@ export function RichEditor(props: Props) {
           if (!event.isComposing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
             event.preventDefault(); current.current.onSave(); return true;
           }
-          // 表の plugin も矢印キーを受けるので、それより先に見る。
-          return handleGapKey(view, event);
+          if (event.ctrlKey && event.altKey && !event.isComposing && event.code === "KeyM") { event.preventDefault(); commentRef.current(); return true; }
+          // 表の plugin も Enter と矢印キーを受けるので、それより先に見る。
+          return handleCellEnter(view, event) || handleGapKey(view, event);
         },
       }));
       ctx.get(listenerCtx).markdownUpdated((_ctx, markdown) => {
@@ -132,7 +144,7 @@ export function RichEditor(props: Props) {
         current.current.onChange(markdown);
       }).stateUpdated(selection);
     }).use(commonmark).use(gfm).use(taskCheckboxPlugin).use(matterNodes).use(history).use(listener).use(clipboard)
-      .use($prose(richHeadings)).use($prose(richGaps)).use($prose(tablePreview))
+      .use($prose(richHeadings)).use($prose(richGaps)).use($prose(tablePreview)).use($prose(commentLines))
       .use($prose(() => new Plugin({ view: () => ({ update: () => { if (active) views.refresh(); } }) })));
     const destroy = () => {
       views.dispose();
@@ -182,6 +194,29 @@ export function RichEditor(props: Props) {
     if (kind && props.readOnly) return;
     editor.current?.action((ctx) => { const view = ctx.get(editorViewCtx); const tr = previewTableEdit(view.state, kind); if (tr) view.dispatch(tr); });
   };
+  const code = () => act((ctx) => { const view = ctx.get(editorViewCtx); const tr = toggleCodeBlock(view.state); if (tr) view.dispatch(tr); else props.onNotice("ここはコードブロックにできません。段落を選んでください"); });
+  const comment = () => {
+    const instance = editor.current;
+    if (!instance || props.readOnly) return;
+    // 隠したままだと、足した物がどこへ行ったか分からない。
+    if (commentModeOf(readPref("comments")) === "hidden") writePref("comments", "balloon");
+    instance.action((ctx) => {
+      const view = ctx.get(editorViewCtx);
+      const { tr, at } = addComment(view.state);
+      view.dispatch(tr);
+      const mark = view.nodeDOM(at);
+      if (mark instanceof Element) comments.current?.open(mark);
+    });
+  };
+  commentRef.current = comment;
+  const changeComment = (mark: Element, make: (view: EditorView, pos: number) => void) => editor.current?.action((ctx) => {
+    const pos = commentPositions.get(mark)?.();
+    if (pos === undefined) return;
+    make(ctx.get(editorViewCtx), pos);
+    ctx.get(listenerCtx).flush();
+  });
+  // 表のボタンは表を出ると消える。指したまま消えると「離れた」が来ず、見本が残る。
+  useEffect(() => { if (!inTable) preview(null); }, [inTable]);
   const mermaid = () => act(insert("```mermaid\ngraph TD\n  A[開始] --> B[次の処理]\n```"));
   const openForm = (kind: "link" | "image") => { setForm(kind); setUrl(""); setAlt(""); };
   const paste = async (view: EditorView) => {
@@ -196,7 +231,7 @@ export function RichEditor(props: Props) {
   };
   const openMenu = (event: ReactMouseEvent) => {
     const instance = editor.current;
-    if (!instance || (event.target instanceof Element && event.target.closest("input, .mdk-zoom"))) return;
+    if (!instance || (event.target instanceof Element && event.target.closest("input, .mdk-zoom, .mdk-comment-card"))) return;
     event.preventDefault();
     const view = instance.ctx.get(editorViewCtx);
     // メニューのキーで開くと座標が無いので、カーソルの所に出す。
@@ -214,72 +249,96 @@ export function RichEditor(props: Props) {
     const { state } = view;
     const chosen = !state.selection.empty;
     const editable = !props.readOnly;
-    const code = !!state.selection.$from.parent.type.spec.code;
+    const inCode = inCodeBlock(state);
     const cell = isInTable(state);
     const clip: MenuItem[] = [];
     if (chosen && editable) clip.push({ label: "切り取り", icon: Scissors, hint: "Ctrl+X", run: () => { view.focus(); document.execCommand("cut"); } });
     if (chosen) clip.push({ label: "コピー", icon: Copy, hint: "Ctrl+C", run: () => { view.focus(); document.execCommand("copy"); } });
     if (editable) clip.push({ label: "貼り付け", icon: ClipboardPaste, hint: "Ctrl+V", run: () => void paste(view) });
-    const decorate: MenuItem[] = !chosen || code || !editable ? [] : [
+    const decorate: MenuItem[] = !chosen || inCode || !editable ? [] : [
       { label: "太字", icon: Bold, hint: "Ctrl+B", run: () => command(toggleStrongCommand) },
       { label: "斜体", icon: Italic, hint: "Ctrl+I", run: () => command(toggleEmphasisCommand) },
       { label: "打ち消し", icon: Strikethrough, run: () => command(toggleStrikethroughCommand) },
       { label: "行内コード", icon: Code, run: () => command(toggleInlineCodeCommand) },
+      ...(cell ? [] : [{ label: "コードブロック", icon: SquareCode, run: code }]),
       { label: "リンクにする…", icon: Link, run: () => openForm("link") },
     ];
     const tables: MenuItem[] = !cell || !editable ? [] : tableEdits.map(([kind, label]) => ({
       label, icon: tableIcons[kind], danger: kind.startsWith("delete"), run: () => table(kind), preview: (on) => preview(on ? kind : null),
     }));
     // セルの中には段落しか置けないので、表の中では画像だけを出す。
-    const blocks: MenuItem[] = chosen || code || !editable ? [] : [
+    const blocks: MenuItem[] = chosen || inCode || !editable ? [] : [
       { label: "画像を挿入…", icon: Image, run: () => openForm("image") },
       ...(cell ? [] : [
         { label: "表を挿入（3×3）", icon: Table2, run: () => command(insertTableCommand, { row: 3, col: 3 }) },
         { label: "箇条書き", icon: List, run: () => command(toggleBulletListCommand) },
         { label: "番号付きリスト", icon: ListOrdered, run: () => command(toggleOrderedListCommand) },
         { label: "タスクリスト", icon: ListTodo, run: () => command(toggleTaskListCommand) },
-        { label: "引用", icon: Quote, run: () => command(toggleBlockquoteCommand) },
-        { label: "コードブロック", icon: SquareCode, run: () => command(createCodeBlockCommand) },
+        { label: "引用", icon: QuoteIcon, run: () => command(toggleBlockquoteCommand) },
+        { label: "コードブロック", icon: SquareCode, run: code },
         { label: "Mermaid の図", icon: Workflow, run: mermaid },
         { label: "横線", icon: Minus, run: () => command(insertHrCommand) },
       ]),
     ];
-    const sections = [{ title: "編集", items: clip }, { title: "文字の装飾", items: decorate }, { title: "表", items: tables }, { title: "挿入", items: blocks }];
+    const mark = event.target instanceof Element ? event.target.closest(".mdk-comment") : null;
+    const notes: MenuItem[] = !editable ? [] : [
+      ...(mark ? [{ label: "このコメントに返信", icon: MessageSquareReply, run: () => comments.current?.open(mark, true) }] : []),
+      ...(inCode ? [{ label: "コードブロックを解除（ただの文字にする）", icon: SquareCode, run: code }] : []),
+      { label: "コメントを追加", icon: MessageSquarePlus, hint: "Ctrl+Alt+M", run: comment },
+    ];
+    const sections = [{ title: "編集", items: clip }, { title: "コメント", items: notes }, { title: "文字の装飾", items: decorate }, { title: "表", items: tables }, { title: "挿入", items: blocks }];
     if (sections.some((section) => section.items.length)) setMenu({ x: at.left, y: at.top, sections });
   };
-  const button = (title: string, Icon: typeof Bold | (typeof tableIcons)[TableEdit], run: () => void, disabled = false, kind?: TableEdit) => <button key={title} type="button" className="mdk-tool" title={title} aria-label={title}
+  const button = (title: string, Icon: typeof Bold | typeof QuoteIcon, run: () => void, disabled = false, kind?: TableEdit, pressed?: boolean) => <button key={title} aria-pressed={pressed} type="button" className="mdk-tool" title={title} aria-label={title}
     disabled={!ready || props.readOnly || disabled} onMouseDown={(e) => e.preventDefault()} onClick={run}
     onPointerEnter={kind && (() => preview(kind))} onPointerLeave={kind && (() => preview(null))} onFocus={kind && (() => preview(kind))} onBlur={kind && (() => preview(null))}><Icon aria-hidden /></button>;
   return <div className="mdk-rich-editor" onKeyDown={(e) => {
     e.stopPropagation();
     if (!e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); props.onSave(); }
   }}>
-    <div className="mdk-toolbar" role="toolbar" aria-label="書式">
+    <div className="mdk-toolbar-box"><div className="mdk-toolbar" role="toolbar" aria-label="書式" data-context={inTable || inComment || undefined}>
       <select aria-label="段落の種類" value={heading} disabled={!ready || props.readOnly} onChange={(e) => {
         const level = Number(e.target.value);
+        if (level === CODE || heading === CODE) code();
+        if (level === CODE) return;
         if (level) command(wrapInHeadingCommand, level); else command(turnIntoTextCommand);
-      }}><option value={0}>本文</option>{[1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>見出し {n}</option>)}</select>
-      {button("太字（Ctrl+B）", Bold, () => command(toggleStrongCommand))}
-      {button("斜体（Ctrl+I）", Italic, () => command(toggleEmphasisCommand))}
-      {button("打ち消し", Strikethrough, () => command(toggleStrikethroughCommand))}
-      {button("行内コード", Code, () => command(toggleInlineCodeCommand))}
-      {button("箇条書き", List, () => command(toggleBulletListCommand))}
-      {button("番号付きリスト", ListOrdered, () => command(toggleOrderedListCommand))}
-      {button("タスクリスト", ListTodo, () => command(toggleTaskListCommand))}
-      {button("引用", Quote, () => command(toggleBlockquoteCommand))}
-      {button("表を挿入（3×3）", Table2, () => command(insertTableCommand, { row: 3, col: 3 }))}
-      {button("リンク", Link, () => { setForm(form === "link" ? null : "link"); setUrl(""); })}
-      {button("画像", Image, () => { setForm(form === "image" ? null : "image"); setUrl(""); setAlt(""); })}
-      {button("コードブロック", SquareCode, () => command(createCodeBlockCommand))}
-      {button("Mermaid", Workflow, mermaid)}
-      {button("横線", Minus, () => command(insertHrCommand))}
-      {button("元に戻す", Undo2, () => command(undoCommand))}
-      {button("やり直す", Redo2, () => command(redoCommand))}
-      {/* 表の外でも場所を空けておく。出し入れすると、表に入るたびに本文が上下にずれる。 */}
-      <div className="mdk-tool-group" role="group" aria-label="表の操作">
-        {tableEdits.map(([kind, label]) => button(label, tableIcons[kind], () => table(kind), !inTable, kind))}
+      }}><option value={0}>本文</option>{[1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>見出し {n}</option>)}<option value={CODE} disabled={inTable}>コードブロック</option></select>
+      <div className="mdk-tools" role="group" aria-label="文字の装飾">
+        {button("太字（Ctrl+B）", Bold, () => command(toggleStrongCommand))}
+        {button("斜体（Ctrl+I）", Italic, () => command(toggleEmphasisCommand))}
+        {button("打ち消し", Strikethrough, () => command(toggleStrikethroughCommand))}
+        {button("リンク", Link, () => { setForm(form === "link" ? null : "link"); setUrl(""); })}
+        {button("行内コード", Code, () => command(toggleInlineCodeCommand))}
+        {button(heading === CODE ? "コードブロックを解除（ただの文字にする）" : "コードブロック", SquareCode, code, inTable, undefined, heading === CODE)}
       </div>
-    </div>
+      <div className="mdk-tools mdk-not-in-cell" role="group" aria-label="段落">
+        {button("箇条書き", List, () => command(toggleBulletListCommand))}
+        {button("番号付きリスト", ListOrdered, () => command(toggleOrderedListCommand))}
+        {button("タスクリスト", ListTodo, () => command(toggleTaskListCommand))}
+        {button("引用", QuoteIcon, () => command(toggleBlockquoteCommand))}
+      </div>
+      <div className="mdk-tools" role="group" aria-label="挿入">
+        <span className="mdk-not-in-cell">{button("表を挿入（3×3）", Table2, () => command(insertTableCommand, { row: 3, col: 3 }))}</span>
+        {button("画像", Image, () => { setForm(form === "image" ? null : "image"); setUrl(""); setAlt(""); })}
+        <span className="mdk-not-in-cell">{button("Mermaid", Workflow, mermaid)}</span>
+        <span className="mdk-not-in-cell">{button("横線", Minus, () => command(insertHrCommand))}</span>
+        {button("コメントを追加（Ctrl+Alt+M）", MessageSquarePlus, comment)}
+      </div>
+      {/* いる場所だけで使う道具は、元に戻すの左に出す。元に戻す・やり直すの位置は動かさない。 */}
+      <div className="mdk-tools-end">
+        {/* コメントを書いている間も、本文のカーソルは表の中に残ることがある。今いる方だけを出す。 */}
+        {inComment && <div className="mdk-tools" role="group" aria-label="コメントの操作">
+          {button("返信を追記（Ctrl+Enter）", MessageSquareReply, () => comments.current?.reply())}
+        </div>}
+        {inTable && !inComment && <div className="mdk-tools" role="group" aria-label="表の操作">
+          {tableEdits.map(([kind, label]) => button(label, tableIcons[kind], () => table(kind), false, kind))}
+        </div>}
+        <div className="mdk-tools" role="group" aria-label="履歴">
+          {button("元に戻す", Undo2, () => command(undoCommand))}
+          {button("やり直す", Redo2, () => command(redoCommand))}
+        </div>
+      </div>
+    </div></div>
     {form && <form className="mdk-insert-form" onSubmit={(e) => {
       e.preventDefault();
       if (!url.trim()) return;
@@ -294,7 +353,11 @@ export function RichEditor(props: Props) {
     {error && <div className="mdk-message" role="alert"><span>{error}</span>{props.onSource && <button type="button" onClick={props.onSource}>ソースで編集</button>}</div>}
     <div ref={attachScroller} className="mdk-rich-scroll" onContextMenu={openMenu}
       // 右ボタンを押した時点でブラウザが選択を動かすと、選んだ範囲へのメニューを出せない。
-      onMouseDownCapture={(e) => { if (e.button === 2) { e.preventDefault(); e.stopPropagation(); } }}><div ref={attachRoot} /></div>
+      onMouseDownCapture={(e) => { if (e.button === 2) { e.preventDefault(); e.stopPropagation(); } }}><div ref={attachRoot} />
+      <CommentLayer ref={comments} mode={props.comments} onActive={setInComment}
+        onEdit={props.readOnly ? undefined : (mark, text) => changeComment(mark, (view, pos) => { const tr = editComment(view.state, pos, text); if (tr) view.dispatch(tr); })}
+        onRemove={props.readOnly ? undefined : (mark) => changeComment(mark, (view, pos) => { const tr = removeComment(view.state, pos); if (tr) view.dispatch(tr); })}
+        onLeave={() => editor.current?.action((ctx) => ctx.get(editorViewCtx).focus())} /></div>
     {menu && <ContextMenu menu={menu} onClose={(restore) => { setMenu(null); preview(null); if (restore) editor.current?.action((ctx) => ctx.get(editorViewCtx).focus()); }} />}
     {zoom !== null && <ZoomView url={zoom} onClose={() => setZoom(null)} />}
   </div>;

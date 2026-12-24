@@ -1,4 +1,11 @@
-import { parse, stringify } from "./markdown.ts";
+import { parse as parseMarkdown, stringify, visitCells } from "./markdown.ts";
+
+/** 直接編集はセルの改行を `<br>` に揃えて書く。綴り（`<br />`）だけの違いを、触った印と数えない。 */
+function parse(text: string) {
+  const tree = parseMarkdown(text);
+  visitCells(tree, (node) => node.type === "html" && /^<br\s*\/?>$/i.test(node.value) ? { ...node, value: "<br>" } : node);
+  return tree;
+}
 
 function blocks(text: string) {
   return parse(text).children.map((node) => {

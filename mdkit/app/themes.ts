@@ -11,6 +11,8 @@ export interface ThemeColors {
   primary: string; ring: string;
   /** 表の追加・削除の見本 */
   "mdk-add": string; "mdk-remove": string;
+  /** コメントの印・吹き出し・矢印 */
+  "mdk-comment": string;
 }
 export interface Theme { id: string; name: string; dark: boolean; colors: ThemeColors }
 
@@ -18,10 +20,10 @@ export interface Theme { id: string; name: string; dark: boolean; colors: ThemeC
 export const themes: Theme[] = [
   { id: "light", name: "通常（明るい）", dark: false, colors: {
     background: "#ffffff", foreground: "#1f2328", muted: "#f4f6f8", "muted-foreground": "#59636e", accent: "#e5edf7", border: "#d0d7de",
-    primary: "#0969da", ring: "#0969da", "mdk-add": "#0969da", "mdk-remove": "#d1242f" } },
+    primary: "#0969da", ring: "#0969da", "mdk-add": "#0969da", "mdk-remove": "#d1242f", "mdk-comment": "#9a6700" } },
   { id: "dark", name: "ダーク", dark: true, colors: {
     background: "#161b22", foreground: "#e6edf3", muted: "#212830", "muted-foreground": "#a7b0bb", accent: "#293b51", border: "#3d444d",
-    primary: "#79c0ff", ring: "#58a6ff", "mdk-add": "#58a6ff", "mdk-remove": "#ff7b72" } },
+    primary: "#79c0ff", ring: "#58a6ff", "mdk-add": "#58a6ff", "mdk-remove": "#ff7b72", "mdk-comment": "#d4a72c" } },
 ];
 export const SYSTEM_THEME = "system";
 

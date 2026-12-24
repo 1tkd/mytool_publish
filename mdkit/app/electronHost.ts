@@ -26,6 +26,7 @@ export function electronHost(api: MdkitNative, events: AppEvents): AppHost {
     async openExternal(url) { if (!/^https?:\/\//i.test(url)) throw new Error("http / https だけ開けます"); await api.openExternal(url); },
     async openFileDialog() { const path = await api.openFileDialog(); if (!path) return null; const loaded = await host.read(path); folderRoot(parentPath(path)); return loaded; },
     async openFolderDialog() { const folder = await api.openFolderDialog(); if (!folder) return false; folderRoot(folder); return true; },
+    async openFolder(path) { await api.listDir(path); folderRoot(path); },
     async list(folder): Promise<TreeEntry[]> { return (await api.listDir(folder)).map((entry) => ({ ...entry, id: joinPath(folder, entry.name) })); },
     async read(path) { const loaded = await readDocument(path, basename(path), new Uint8Array(await api.readFile(path))); if (!host.root) folderRoot(parentPath(path)); return loaded; },
     setDocument(next) { generation++; doc = next; images.clear(); void api.allowImage(null); },

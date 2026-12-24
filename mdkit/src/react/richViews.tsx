@@ -6,6 +6,10 @@ import type { MdHost } from "../host.ts";
 import { SafeImage } from "./SafeImage.tsx";
 import { destinationOf, followLink } from "./links.ts";
 import { MermaidBlock } from "./mermaid.tsx";
+import { commentText } from "../core/comments.ts";
+
+/** 吹き出しの部品は DOM の印しか知らない。文書の位置はここから引く。 */
+export const commentPositions = new WeakMap<Element, () => number | undefined>();
 
 function RichImage({ node, host }: { node: ProseNode; host: MdHost }) {
   const [external, showExternal] = useState(false);
@@ -19,6 +23,28 @@ export function richViews(getHost: () => MdHost, onHash: (hash: string) => boole
   let disposed = false;
   const props: EditorProps = {
     nodeViews: {
+      html(node, _view, getPos) {
+        const dom = document.createElement("span");
+        dom.contentEditable = "false";
+        const comment = commentText(node.attrs.value) !== null;
+        const draw = (value: string) => {
+          const text = commentText(value);
+          if ((text !== null) !== comment) return false;
+          if (text === null) { dom.dataset.type = "html"; dom.dataset.value = value; dom.textContent = value; return true; }
+          dom.className = "mdk-comment"; dom.dataset.mdkComment = text;
+          dom.setAttribute("role", "note"); dom.setAttribute("aria-label", `コメント: ${text}`);
+          return true;
+        };
+        draw(node.attrs.value);
+        if (comment) commentPositions.set(dom, getPos);
+        return {
+          dom,
+          update: (next) => next.type === node.type && draw(next.attrs.value),
+          // class は吹き出しの側が付け外しする。編集として読ませない。
+          ignoreMutation: () => true,
+          stopEvent: (event) => comment && /^(mouse|pointer|click)/.test(event.type),
+        };
+      },
       image(node) {
         const dom = document.createElement("span");
         dom.className = "mdk-rich-image";

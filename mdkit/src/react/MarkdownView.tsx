@@ -11,6 +11,7 @@ import type { MdHost } from "../host.ts";
 import { destinationOf, followLink } from "./links.ts";
 import { SafeImage } from "./SafeImage.tsx";
 import { rehypeSourceLines } from "./sourceLines.ts";
+import { rehypeComments } from "./comments.ts";
 import { remarkCjkJoin, remarkDropFrontmatter } from "../core/cjk.ts";
 import { MermaidBlock } from "./mermaid.tsx";
 import { sanitizeSchema } from "./schema.ts";
@@ -147,7 +148,7 @@ const REMARK: Options["remarkPlugins"] = [
 
 // 順序に意味がある: 生の HTML を構文木に直す → 見出しに ID を付ける → 消毒（ID に `user-content-` が付き、画面の変数を
 // 上書きする「DOM clobbering」を防ぐ）。
-const REHYPE: Options["rehypePlugins"] = [rehypeRaw, rehypeSlug, [rehypeSanitize, sanitizeSchema], rehypeSourceLines];
+const REHYPE: Options["rehypePlugins"] = [rehypeRaw, rehypeSlug, [rehypeSanitize, sanitizeSchema], rehypeComments, rehypeSourceLines];
 
 const TO_HAST: Options["remarkRehypeOptions"] = {
   // 脚注の ID の接頭辞は消毒が付ける（ここでも付けると `user-content-` が 2 重になる）。
