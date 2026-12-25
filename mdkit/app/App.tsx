@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight } from "lucide-react";
+import { ArrowLeft, ArrowRight, RefreshCw } from "lucide-react";
 import type { MdTarget } from "../src/host.ts";
 import { MdWorkspace, modeOfKey, showsChanges, toggleChanges, type MdMode, type MdWorkspaceHandle } from "../src/react/MdWorkspace.tsx";
 import { TextileView } from "../src/react/TextileView.tsx";
-import { draftCount } from "../src/react/drafts.ts";
+import { draftCount, hasDraftIgnoringCase } from "../src/react/drafts.ts";
+import { FolderSearch } from "./FolderSearch.tsx";
+import type { Hit } from "./folderSearch.ts";
 import { copyText } from "../src/react/clipboard.ts";
 import { validName } from "../src/core/names.ts";
 import { browserHost } from "./browserHost.ts";
@@ -50,7 +52,7 @@ export function App() {
   const [trail, setTrail] = useState<Trail>(noTrail);
   const scroller = useRef<HTMLDivElement>(null);
   const article = useRef<HTMLElement>(null);
-  const pending = useRef<{ hash?: string | null; line?: number } | null>(null);
+  const pending = useRef<{ hash?: string | null; line?: number; hit?: Hit } | null>(null);
   const live = useRef(doc); live.current = doc;
   const request = useRef(0);
   const initialFile = useRef<Promise<string | null> | null>(null);
@@ -65,6 +67,10 @@ export function App() {
   });
   const [settings, setSettings] = useState(false);
   const [treeMenu, setTreeMenu] = useState<MenuState | null>(null);
+  const [search, setSearch] = useState<TreeEntry | null>(null);
+  const [searchVisible, setSearchVisible] = useState(false);
+  const [raw, setRaw] = useState(false);
+  const closeSearch = () => { setSearch(null); setSearchVisible(false); };
   const theme = useTextPref("theme");
   const [zoom] = usePref("zoom");
   // ブラウザは Ctrl+ホイールの拡大を自分で持つので、exe のときだけ受ける。
@@ -93,13 +99,22 @@ export function App() {
     leave(from);
     return true;
   };
-  const loadTree = async (folder: string) => {
+  const listing = useRef(new Map<string, symbol>());
+  const loadTree = useCallback(async (folder: string) => {
+    const ticket = Symbol();
+    listing.current.set(folder, ticket);
+    const root = host.root;
     const entries = (await host.list(folder)).filter((entry) => entry.kind === "folder" || documentName(entry.name))
       .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "folder" ? -1 : 1) || a.name.localeCompare(b.name, "ja", { numeric: true }));
-    setTree((current) => new Map(current).set(folder, entries));
+    if (root === host.root && listing.current.get(folder) === ticket) setTree((current) => {
+      const old = current.get(folder);
+      if (old?.length === entries.length && entries.every((entry, i) => old[i].id === entry.id && old[i].kind === entry.kind && old[i].name === entry.name)) return current;
+      return new Map(current).set(folder, entries);
+    });
     return entries;
-  };
+  }, [host]);
   const refreshTree = async () => {
+    listing.current.clear();
     setTree(new Map());
     if (host.root) { setExpanded(new Set([host.root.id])); await loadTree(host.root.id); }
     else setExpanded(new Set());
@@ -107,12 +122,46 @@ export function App() {
   const workspace = useRef<MdWorkspaceHandle>(null);
   const [saveBar, setSaveBar] = useState<HTMLDivElement | null>(null);
   const sidebar = useTextPref("sidebar") !== "hidden";
+  const checking = useRef(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const root = host.root;
+  // 表示中の階層だけ再取得する。本文の読み直しや、選択・展開状態の変更はしない。
+  const updateTree = useCallback(async (manual: boolean) => {
+    if (!root || checking.current) return;
+    checking.current = true;
+    if (manual) setRefreshing(true);
+    const visit = async (folder: string) => {
+      if (host.root !== root) return;
+      const entries = await loadTree(folder).catch(() => {
+        if (manual) setNotice({ text: "一覧を更新できないフォルダがありました" });
+        return [];
+      });
+      if (expanded.has(folder)) for (const entry of entries) {
+        if (entry.kind === "folder" && expanded.has(entry.id)) await visit(entry.id);
+      }
+    };
+    try { await visit(root.id); }
+    finally { checking.current = false; if (manual) setRefreshing(false); }
+  }, [root, host, expanded, loadTree]);
+  useEffect(() => {
+    if (!root || !sidebar || host.fallback) return;
+    const check = () => { if (!document.hidden) void updateTree(false); };
+    const interval = window.setInterval(check, 3000);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [root, host, sidebar, updateTree]);
   const [panel, setPanel] = useState(260);
   const textile = doc !== null && /\.textile$/i.test(doc.name);
   const diff = doc !== null && diffName(doc.name);
   /** 見せ方が 1 つに決まっている文書 */
   const fixed = textile || diff;
   const install = (loaded: AppDocument) => {
+    setSearchVisible(false); setRaw(false);
     if (host.native) addRecent({ kind: "file", path: loaded.id });
     host.setDocument(loaded); live.current = loaded; setDoc(loaded); setSelected(loaded.id);
   };
@@ -166,17 +215,29 @@ export function App() {
     window.addEventListener("focus", back);
     return () => window.removeEventListener("focus", back);
   }, []);
-  const open = async (item: MdTarget, hash: string | null, remember = true, line = 1): Promise<boolean> => {
+  const open = async (item: MdTarget, hash: string | null, remember = true, line = 1, hit?: Hit): Promise<boolean> => {
     const ticket = ++request.current;
     try {
       if (item.type === "folder") { await revealFolder(item.id); return true; }
       if (!item.markdown) { setNotice({ text: "開けるのは md・Textile と差分（.diff / .patch）だけです" }); return true; }
-      if (item.id === live.current?.id) { if (!hash) await catchUp.current(); if (hash && !jump(hash)) setNotice({ text: `この文書に「${hash}」は見つかりません` }); return true; }
+      const showHit = () => {
+        if (!hit) return;
+        if (diffName(item.name) || /\.textile$/i.test(item.name)) setRaw(true);
+        else if (mode !== "split") setMode("source");
+      };
+      if (item.id === live.current?.id) {
+        setSearchVisible(false);
+        if (hit) { leave(here()); pending.current = { line, hit }; showHit(); }
+        else if (!hash) { setRaw(false); await catchUp.current(); }
+        if (hash && !jump(hash)) setNotice({ text: `この文書に「${hash}」は見つかりません` });
+        return true;
+      }
       const loaded = await host.read(item.id);
       if (ticket !== request.current) return true;
       if (remember) leave(here());
-      pending.current = { hash, line };
+      pending.current = { hash, line, hit };
       install(loaded);
+      showHit();
       const folder = host.native ? parentPath(loaded.id) : loaded.id.includes("/") ? loaded.id.slice(0, loaded.id.lastIndexOf("/")) : "";
       if (host.root) await revealFolder(folder);
       setSelected(loaded.id);
@@ -230,8 +291,8 @@ export function App() {
     const move = pending.current;
     if (!doc || !move) return;
     pending.current = null;
-    workspace.current?.whenReady(() => { if (move.hash) onHash(move.hash); else if (move.line && move.line > 1) workspace.current?.reveal(move.line); });
-  }, [doc, onHash]);
+    workspace.current?.whenReady(() => { if (move.hash) onHash(move.hash); else if (move.line && (move.hit || move.line > 1)) workspace.current?.reveal(move.line, move.hit); });
+  }, [doc, onHash, searchVisible, mode, raw]);
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => { if (draftCount()) { event.preventDefault(); event.returnValue = ""; } };
     window.addEventListener("beforeunload", beforeUnload);
@@ -245,6 +306,7 @@ export function App() {
   // ブラウザの ID は開いたフォルダの中だけの名前なので、開き直すたびに分ける。exe は絶対パスなので、分けると書きかけを見失う。
   const rescope = () => { if (host.native) leave(here()); else { setScope((value) => value + 1); setTrail(noTrail); } };
   const showFolder = async () => {
+    closeSearch();
     ++request.current; host.dispose(); rescope(); live.current = null; setDoc(null);
     if (host.native && host.root) addRecent({ kind: "folder", path: host.root.id });
     await refreshTree();
@@ -309,16 +371,53 @@ export function App() {
       } else {
         const loaded = await host.openFileDialog();
         if (!loaded) return;
-        ++request.current; rescope(); pending.current = null; install(loaded); await refreshTree();
+        ++request.current; rescope(); closeSearch(); pending.current = null; install(loaded); await refreshTree();
       }
     } catch { setNotice({ text: "開けませんでした。ファイルとブラウザの権限を確認してください" }); }
+  };
+  const trash = async (id: string) => {
+    const same = (path?: string) => path?.toLowerCase() === id.toLowerCase();
+    if (hasDraftIgnoringCase(`app:${scope}:${id}`) || (same(live.current?.id) && dirty && !fixed)) {
+      setNotice({ text: "未保存の変更があります。保存するか変更を取り消してから削除してください" }); return;
+    }
+    try {
+      const result = await window.mdkitNative!.trashFile(id);
+      if (result === "cancel") return;
+      if (result === "busy") { setNotice({ text: "別のウィンドウで開いているか、ファイルが変更されました" }); return; }
+      ++request.current;
+      if (same(live.current?.id)) {
+        pending.current = null; live.current = null; host.dispose(); setDoc(null); setDirty(false); setRaw(false);
+      }
+      setSelected((old) => old && same(old) ? null : old);
+      setTree((old) => new Map([...old].map(([dir, entries]) => [dir, entries.filter((item) => !same(item.id))])));
+      setTrail((old) => ({ past: old.past.filter((spot) => !same(spot.id)), future: old.future.filter((spot) => !same(spot.id)) }));
+      dropRecent({ kind: "file", path: id });
+      setNotice({ text: "ごみ箱に移動しました" });
+    } catch { setNotice({ text: "ごみ箱に移動できませんでした" }); }
+  };
+  const treeActions = (entry: TreeEntry): MenuState["sections"] => {
+    const api = window.mdkitNative;
+    if (entry.kind === "folder") return [{ items: [
+      { label: "新しい md…", run: () => { host.creationFolder = entry.id; setSelected(entry.id); setName("新しい文書.md"); setNameError(""); } },
+      { label: "フォルダ内を全文検索…", run: () => { setSearch(entry); setSearchVisible(true); } },
+    ] }];
+    if (!api) return [];
+    return [
+      { items: [{ label: "開く", run: () => void open(target(entry), null) }, { label: "別のウィンドウで開く", run: () => openWindow(entry.id) }] },
+      { items: [
+        { label: "エクスプローラーで表示", run: () => void api.revealFile(entry.id).catch(() => setNotice({ text: "ファイルの場所を表示できませんでした" })) },
+        { label: "パスをコピー", run: () => void copyText(entry.id).catch(() => setNotice({ text: "パスをコピーできませんでした", url: entry.id })) },
+      ] },
+      { items: [{ label: "削除（ごみ箱へ）…", danger: true, run: () => void trash(entry.id) }] },
+    ];
   };
   const drawTree = (entry: TreeEntry, depth: number): ReactNode => <div key={entry.id} role="treeitem" aria-expanded={entry.kind === "folder" ? expanded.has(entry.id) : undefined} aria-selected={selected === entry.id}>
     <button type="button" className="mdk-tree-entry" style={{ paddingLeft: `${depth * 16 + 8}px` }} aria-current={selected === entry.id ? "true" : undefined}
       onContextMenu={(event) => {
-        if (entry.kind !== "file" || !host.openWindow) return;
+        const sections = treeActions(entry);
+        if (!sections.length) return;
         event.preventDefault();
-        setTreeMenu({ x: event.clientX, y: event.clientY, sections: [{ items: [{ label: "開く", run: () => void open(target(entry), null) }, { label: "別のウィンドウで開く", run: () => openWindow(entry.id) }] }] });
+        setTreeMenu({ x: event.clientX, y: event.clientY, sections });
       }}
       onClick={() => {
         if (entry.kind === "file") { void open(target(entry), null); return; }
@@ -336,13 +435,20 @@ export function App() {
         <button type="button" title="進む（Alt+→、マウスの進むボタン）" aria-label="進む" disabled={!trail.future.length} onClick={() => void go.current(1)}><ArrowRight aria-hidden /></button>
       </div>
       <strong className="mdk-app-filename" title={doc?.id}>{doc?.name ?? "mdkit"}</strong>
+      {search && <button type="button" onClick={() => setSearchVisible(!searchVisible)}>{searchVisible ? "文書に戻る" : "検索結果に戻る"}</button>}
+      {raw && !searchVisible && <button type="button" onClick={() => setRaw(false)}>通常表示に戻る</button>}
       <div ref={setSaveBar} className="mdk-app-save" />
     </header>
-    {settings && <Modal label="設定" side cancel={() => setSettings(false)}><Settings native={host.native} onClose={() => setSettings(false)} /></Modal>}
+    {settings && <Modal label="設定" side cancel={() => setSettings(false)}><Settings native={host.native} diagrams={host.diagrams} onClose={() => setSettings(false)} /></Modal>}
     {host.fallback && <div className="mdk-app-notice">ブラウザのファイル API を使えません。元のファイルは読むだけで、保存は同じ名前のダウンロードになります。</div>}
     {notice && <div className="mdk-app-notice" role="status"><span>{notice.text}</span>{notice.url && <><input aria-label="リンクの URL" readOnly value={notice.url} onFocus={(e) => e.currentTarget.select()} /><button type="button" onClick={() => void copyText(notice.url!).catch(() => {})}>コピー</button></>}<button type="button" onClick={() => setNotice(null)}>閉じる</button></div>}
     <div className="mdk-app-body" style={{ gridTemplateColumns: sidebar ? `${width}px 6px minmax(0,1fr)` : "minmax(0,1fr)" }}>
-      {sidebar && <><aside className="mdk-app-side-column"><nav className="mdk-app-tree" aria-label="文書のフォルダ"><div role="tree">{host.root ? drawTree(host.root, 0) : <p>フォルダを開くと、文書の木と相対のリンクを使えます。</p>}</div></nav>
+      {sidebar && <><aside className="mdk-app-side-column">
+        {root && !host.fallback && <div className="mdk-tree-tools">ファイル
+          <button type="button" title="ファイル一覧を更新" aria-label="ファイル一覧を更新" disabled={refreshing}
+            onClick={() => void updateTree(true)}><RefreshCw size={15} aria-hidden />更新</button>
+        </div>}
+        <nav className="mdk-app-tree" aria-label="文書のフォルダ"><div role="tree">{host.root ? drawTree(host.root, 0) : <p>フォルダを開くと、文書の木と相対のリンクを使えます。</p>}</div></nav>
         <div className="mdk-divider mdk-divider-row" role="separator" aria-label="表示パネルの高さ" aria-orientation="horizontal" aria-valuemin={80} aria-valuemax={600} aria-valuenow={panel} tabIndex={0}
           onKeyDown={(e) => { if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); setPanel((value) => Math.max(80, Math.min(600, value + (e.key === "ArrowUp" ? 20 : -20)))); } }}
           onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); e.preventDefault(); }}
@@ -355,11 +461,17 @@ export function App() {
         onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); e.preventDefault(); }}
         onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) setWidth(Math.max(200, Math.min(520, e.clientX))); }}
         onPointerUp={(e) => e.currentTarget.releasePointerCapture(e.pointerId)} /></>}
-      <main className="mdk-app-main">{doc ? diff ? <DiffFile ref={workspace} key={`${scope}:${doc.id}`} text={doc.text} scrollerRef={scroller} /> : textile
+      <main className="mdk-app-main">
+        {search && <FolderSearch key={search.id} host={host} folder={search} scope={scope} visible={searchVisible}
+          open={(entry, hit) => void open(target(entry), null, true, hit?.line, hit)} close={closeSearch} />}
+        <div className="mdk-app-document" hidden={searchVisible}>
+        {doc ? fixed && raw ? <MdWorkspace ref={workspace} key={doc.id} id={`raw:${doc.id}`} text={doc.text} base={null}
+          host={host} mode="source" onModeChange={() => {}} onHash={jump} />
+        : diff ? <DiffFile ref={workspace} key={`${scope}:${doc.id}`} text={doc.text} scrollerRef={scroller} /> : textile
         ? <TextileView ref={workspace} bar={saveBar} key={`${scope}:${doc.id}`} id={`app:${scope}:${doc.id}`} name={doc.name} text={doc.text} host={host} onHash={jump} scrollerRef={scroller} articleRef={article} />
         : <MdWorkspace ref={workspace} bar={saveBar} key={`${scope}:${doc.id}`} id={`app:${scope}:${doc.id}`} text={doc.text} base={doc.base} host={host} mode={mode} onModeChange={setMode}
           onDirtyChange={setDirty} onHash={jump} scrollerRef={scroller} articleRef={article} onReload={async () => { const loaded = await host.read(doc.id); setDoc(loaded); return loaded; }} />
-        : <div className="mdk-app-empty"><h1>mdkit</h1><p>Markdown と Textile の文書を開いて読み、Markdown を編集できます。</p><p>左上の「開く」から始めてください。</p></div>}</main>
+        : <div className="mdk-app-empty"><h1>mdkit</h1><p>Markdown と Textile の文書を開いて読み、Markdown を編集できます。</p><p>左上の「開く」から始めてください。</p></div>}</div></main>
     </div>
     {treeMenu && <ContextMenu menu={treeMenu} onClose={() => setTreeMenu(null)} />}
     {name !== null && <Modal label="新しい md" cancel={() => setName(null)}><form onSubmit={async (event) => {
@@ -367,7 +479,15 @@ export function App() {
       if (creating) return;
       if (!validName(name) || !/\.md$/i.test(name)) { setNameError("使える名前を .md 付きで入力してください"); return; }
       setCreating(true);
-      try { const loaded = await host.newDocument(name); install(loaded); setName(null); setMode("source"); if (host.root) await loadTree(host.creationFolder ?? host.root.id); }
+      try {
+        const loaded = await host.newDocument(name);
+        ++request.current; leave(here()); install(loaded); setName(null); setMode("source");
+        if (host.root) {
+          const folder = host.creationFolder ?? host.root.id;
+          setExpanded((old) => new Set(old).add(folder));
+          await loadTree(folder).catch(() => setNotice({ text: "文書を作りましたが、一覧を更新できませんでした" }));
+        }
+      }
       catch { setNameError("作れませんでした。同じ名前とフォルダの権限を確認してください"); }
       finally { setCreating(false); }
     }}><h2>新しい md</h2><label>名前 <input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label><p role="status">{nameError}</p><div className="mdk-dialog-actions"><button type="button" onClick={() => setName(null)}>戻る</button><button disabled={creating}>作る</button></div></form></Modal>}

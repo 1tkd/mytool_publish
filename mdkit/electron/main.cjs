@@ -15,6 +15,12 @@ const images = new Map();
 const mime = { '.html': 'text/html;charset=utf-8', '.js': 'text/javascript;charset=utf-8', '.css': 'text/css;charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.bmp': 'image/bmp', '.avif': 'image/avif', '.woff2': 'font/woff2' };
 function argumentFile(argv) { return argv.find((arg) => typeof arg === 'string' && path.isAbsolute(arg) && /\.(?:md|markdown|textile|diff|patch)$/i.test(arg)) ?? null; }
 function response404() { return new Response('', { status: 404 }); }
+async function documentStat(file) {
+  if (argumentFile([file]) !== file) throw new Error('文書を指定してください');
+  const stat = await fs.lstat(file, { bigint: true });
+  if (!stat.isFile()) throw new Error('通常のファイルを指定してください');
+  return stat;
+}
 function handlers() {
   const on = (name, run) => ipcMain.handle(`mdkit:${name}`, async (event, ...args) => {
     const source = new URL(event.senderFrame?.url ?? 'about:blank');
@@ -31,6 +37,26 @@ function handlers() {
   on('read', (_own, file) => files.readFile(file));
   on('write', (_own, ...args) => files.writeText(...args));
   on('create', (_own, ...args) => files.createFile(...args));
+  on('reveal-file', async (_own, value) => {
+    const file = files.absolute(value);
+    await documentStat(file);
+    shell.showItemInFolder(file);
+  });
+  on('trash-file', async (own, value) => {
+    const file = files.absolute(value);
+    const before = await documentStat(file);
+    const busy = () => windows.some((other) => other !== own && other.watching?.file.toLowerCase() === file.toLowerCase());
+    if (busy()) return 'busy';
+    const answer = await dialog.showMessageBox(own.win, {
+      type: 'warning', title: 'ファイルの削除', message: 'このファイルをごみ箱に移動しますか？', detail: file,
+      buttons: ['キャンセル', 'ごみ箱に移動'], defaultId: 0, cancelId: 0,
+    });
+    if (answer.response !== 1) return 'cancel';
+    const after = await documentStat(file);
+    if (busy() || before.dev !== after.dev || before.ino !== after.ino || before.mtimeNs !== after.mtimeNs) return 'busy';
+    await shell.trashItem(file);
+    return 'trashed';
+  });
   on('watch', (own, file) => watch(own, file));
   on('open-window', async (own, file) => {
     if (file !== null && argumentFile([file]) !== file) throw new Error('文書だけを開けます');

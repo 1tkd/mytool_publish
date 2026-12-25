@@ -1,7 +1,13 @@
 export interface Box { x: number; y: number; width: number; height: number }
 export interface Point { x: number; y: number }
 /** 図の中の 1 つの要素。`boxes` は面（離れた 2 か所に出る物もある）、`areas` は四角でない面（円グラフの扇など）、`line` は線の道筋。 */
-export interface Place { boxes: Box[]; areas: { d: string; transform: string }[]; line: { d: string; start: Point; end: Point } | null; middle: Point }
+export interface Place {
+  boxes: Box[];
+  areas: { d: string; transform: string }[];
+  line: { d: string; start: Point; end: Point; exact?: { d: string; transform: string } } | null;
+  label?: Box;
+  middle: Point;
+}
 /** 図の中の場所。鍵は `data-ast`、単位は図の `viewBox`。 */
 export interface Figure { view: Box; places: Map<string, Place> }
 
@@ -65,6 +71,8 @@ export function measureFigure(svg: string): Figure {
           const points = Array.from({ length: steps + 1 }, (_, index) => point(length * index / steps));
           longest = length; half = point(length / 2);
           line = { d: "M" + points.map((p) => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join("L"), start: points[0], end: points.at(-1)! };
+          const d = element.getAttribute("d");
+          if (d) line.exact = { d, transform: `matrix(${[m.a, m.b, m.c, m.d, m.e, m.f].join(" ")})` };
         }
       }
       const boxes = list.map(boxOf).filter((box) => box.width || box.height);
@@ -73,7 +81,7 @@ export function measureFigure(svg: string): Figure {
       // 閉じた形（ひし形など）の道のりの半分は、ふちの上になる。
       const closed = line && Math.hypot(line.start.x - line.end.x, line.start.y - line.end.y) < 1;
       const middle = labelBox?.width ? centerOf(labelBox) : (closed ? null : half) ?? centerOf(boxes[0]);
-      places.set(mark, { boxes, areas: [], line, middle });
+      places.set(mark, { boxes, areas: [], line, middle, label: labelBox });
     }
     for (const { data, made } of extras) {
       const place = places.get(byData.get(data) ?? ""), d = made.getAttribute("d");

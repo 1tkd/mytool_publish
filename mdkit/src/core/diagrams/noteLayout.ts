@@ -39,12 +39,12 @@ const SPREAD = [16, 32, 48, 64, 88, 112, 144, 176, 216, 264, 320, 400];
 
 const right = (r: Rect) => r.x + r.w, bottom = (r: Rect) => r.y + r.h;
 export const center = (r: Rect): Pt => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
-const hits = (a: Rect, b: Rect, pad: number) => a.x < right(b) + pad && right(a) > b.x - pad && a.y < bottom(b) + pad && bottom(a) > b.y - pad;
+export const hits = (a: Rect, b: Rect, pad: number) => a.x < right(b) + pad && right(a) > b.x - pad && a.y < bottom(b) + pad && bottom(a) > b.y - pad;
 const within = (a: Rect, b: Rect, pad: number) => a.x >= b.x + pad && a.y >= b.y + pad && right(a) <= right(b) - pad && bottom(a) <= bottom(b) - pad;
 const gap = (a: Rect, b: Rect) => Math.hypot(Math.max(0, b.x - right(a), a.x - right(b)), Math.max(0, b.y - bottom(a), a.y - bottom(b)));
 
 /** 線分が四角（`pad` だけ太らせた物）を通るか。 */
-function cuts(a: Pt, b: Pt, r: Rect, pad: number): boolean {
+export function cuts(a: Pt, b: Pt, r: Rect, pad: number): boolean {
   let low = 0, high = 1;
   for (const [p, d, min, max] of [[a.x, b.x - a.x, r.x - pad, right(r) + pad], [a.y, b.y - a.y, r.y - pad, bottom(r) + pad]]) {
     if (d === 0) { if (p <= min || p >= max) return false; continue; }
@@ -194,7 +194,7 @@ function search(scene: Scene, placed: Placed[], note: Note, limit: number): Foun
 }
 
 /** 図形・曲がり角・文字のどれも横切らずに切り開ける所。相手に近い順。 */
-function openings(scene: Scene, placed: Placed[], axis: Axis, around: Rect): number[] {
+export function openings(scene: Scene, placed: Placed[], axis: Axis, around: Rect): number[] {
   const span = (r: Rect): [number, number] => axis === "x" ? [r.x, right(r)] : [r.y, bottom(r)];
   const at = (p: Pt) => p[axis], solid: [number, number][] = [];
   for (const r of [...[...scene.nodes.values()].map((node) => node.box), ...scene.blocks, ...scene.joints]) solid.push(span(r));
@@ -211,6 +211,48 @@ function openings(scene: Scene, placed: Placed[], axis: Axis, around: Rect): num
 }
 
 export interface Layout { scene: Scene; placed: Placed[]; stretches: Stretch[] }
+
+/** 縦のレーンの中で、水平な直線しか通らない空白を詰める。
+ * 右から順に切ると、次に切る位置は元の図の座標のまま使える。 */
+export function compactLanes(layout: Layout, titleWidths: number[], margin = 1): Layout {
+  const { scene, placed } = layout;
+  const occupied: [number, number][] = [];
+  const protect = (box: Rect, padding: number) => occupied.push([box.x - padding, right(box) + padding]);
+  for (const { box } of scene.nodes.values()) protect(box, 30 * margin);
+  for (const box of scene.blocks) protect(box, 18 * margin);
+  for (const box of scene.joints) protect(box, 12);
+  for (const box of scene.groups) protect(box, 12);
+  for (const { a, b } of [...scene.lines, ...scene.fences]) {
+    if (a.y !== b.y) occupied.push([Math.min(a.x, b.x) - 16, Math.max(a.x, b.x) + 16]);
+    else for (const x of [a.x, b.x]) occupied.push([x - 12, x + 12]);
+  }
+  for (const { box, leaders } of placed) {
+    protect(box, 20);
+    for (const { from, to } of leaders) occupied.push([Math.min(from.x, to.x) - 10, Math.max(from.x, to.x) + 10]);
+  }
+  occupied.sort(([a], [b]) => a - b);
+  const cuts: Stretch[] = [];
+  scene.lanes.forEach((lane, i) => {
+    let budget = lane.w - Math.max(160, titleWidths[i] + 40 * margin);
+    let cursor = lane.x + 12 * margin;
+    const limit = right(lane) - 12 * margin;
+    for (const [start, end] of [...occupied, [limit, limit]]) {
+      const gap = Math.min(start, limit) - cursor;
+      if (gap >= 12 && budget >= 12) {
+        const amount = Math.min(gap, budget);
+        cuts.push({ axis: "x", at: cursor + gap / 2, by: -amount });
+        budget -= amount;
+      }
+      cursor = Math.max(cursor, end);
+      if (cursor >= limit || budget < 12) break;
+    }
+  });
+  if (!cuts.length) return layout;
+  cuts.sort((a, b) => b.at - a.at);
+  return { scene: cuts.reduce(stretchScene, scene), placed: placed.map((note) => cuts.reduce(stretchPlaced, note)),
+    stretches: [...layout.stretches, ...cuts] };
+}
+
 export function placeNotes(start: Scene, notes: Note[]): Layout {
   let scene = start, placed: Placed[] = [];
   const stretches: Stretch[] = [], outside: Note[] = [];

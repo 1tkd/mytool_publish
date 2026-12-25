@@ -5,7 +5,9 @@ import { unescape } from "./flow.ts";
 import { all as treeOf, astName } from "./text.ts";
 import type { Ast } from "./types.ts";
 import { outline, regionsOf } from "./regions.ts";
-import { center, placeNotes, shiftBox, stretchFrame, stretchPoint, TAIL, type Leader, type Note, type NoteSize, type Placed, type Pt, type Rect, type Scene, type Side, type Stretch } from "./noteLayout.ts";
+import { mermaidConfig, standardStyle, type MermaidStyle } from "./mermaidStyle.ts";
+import { arrow, needsRoute, segments, shortRoute, type Wire } from "./swimRoutes.ts";
+import { center, compactLanes, openings, placeNotes, shiftBox, stretchFrame, stretchPoint, stretchScene, TAIL, type Leader, type Note, type NoteSize, type Placed, type Pt, type Rect, type Scene, type Side, type Stretch } from "./noteLayout.ts";
 
 /**
  * フロー図とスイムレーンの、メモ（波かっこの図形）を吹き出しに、結んだ囲み（`regions.ts`）を 1 つの枠にして描く。
@@ -20,7 +22,7 @@ export type Measure = (text: string, size: number) => number;
 
 interface Vertex { id: string; ast: string; text: string; type?: string; classes?: string[]; styles?: string[] }
 interface Edge { ast: string; start: string; end: string; text: string; type: string; stroke: string }
-interface Model { vertices: Vertex[]; edges: Edge[]; classes?: { id: string; styles: string[] }[]; subgraphs?: { id: string; nodes: string[] }[] }
+interface Model { direction?: string; vertices: Vertex[]; edges: Edge[]; classes?: { id: string; styles: string[] }[]; subgraphs?: { id: string; nodes: string[] }[] }
 interface Lifted { vertex: Vertex; edges: Edge[] }
 
 /** 流れから外してよいメモ。矢印や文字の付いた線でつないだ物は、流れの一部として描かれているので触らない。 */
@@ -103,7 +105,7 @@ const r = (value: number) => String(Math.round(value * 100) / 100);
 const COUNT: Record<string, number> = { M: 2, L: 2, T: 2, Q: 4, S: 4, C: 6, A: 7, Z: 0 };
 interface Step { name: string; values: number[] }
 /** 絶対座標の道筋だけを読む。Mermaid がほかの書き方をしたら、呼ぶ側で元の図に戻す。 */
-function steps(d: string): Step[] {
+export function steps(d: string): Step[] {
   const out: Step[] = [];
   for (const [, name, body] of d.matchAll(/([a-zA-Z])([^a-zA-Z]*)/g)) {
     const values = (body.match(/-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?/gi) ?? []).map(Number), count = COUNT[name];
@@ -113,18 +115,18 @@ function steps(d: string): Step[] {
   }
   return out;
 }
-const pointsOf = ({ name, values }: Step): Pt[] => name === "A" ? [{ x: values[5], y: values[6] }] : Array.from({ length: values.length / 2 }, (_, i) => ({ x: values[i * 2], y: values[i * 2 + 1] }));
+export const pointsOf = ({ name, values }: Step): Pt[] => name === "A" ? [{ x: values[5], y: values[6] }] : Array.from({ length: values.length / 2 }, (_, i) => ({ x: values[i * 2], y: values[i * 2 + 1] }));
 const mapPath = (d: string, to: (p: Pt) => Pt) => steps(d).map((step) => {
   const points = pointsOf(step).map(to), text = points.map((p) => `${r(p.x)},${r(p.y)}`).join(" ");
   return step.name + (step.name === "A" ? `${step.values.slice(0, 5).map(r).join(" ")} ${text}` : text);
 }).join("");
-const boxAround = (points: Pt[]): Rect | null => {
+export const boxAround = (points: Pt[]): Rect | null => {
   if (!points.length) return null;
   const xs = points.map((p) => p.x), ys = points.map((p) => p.y), x = Math.min(...xs), y = Math.min(...ys);
   return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
 };
-const rectOf = (node: El): Rect => ({ x: num(node, "x"), y: num(node, "y"), w: num(node, "width"), h: num(node, "height") });
-function shapePoints(node: El): Pt[] {
+export const rectOf = (node: El): Rect => ({ x: num(node, "x"), y: num(node, "y"), w: num(node, "width"), h: num(node, "height") });
+export function shapePoints(node: El): Pt[] {
   const corners = (b: Rect): Pt[] => [{ x: b.x, y: b.y }, { x: b.x + b.w, y: b.y + b.h }];
   if (node.name === "rect") return corners(rectOf(node));
   if (node.name === "circle" || node.name === "ellipse") { const rx = num(node, node.name === "circle" ? "r" : "rx"), ry = num(node, node.name === "circle" ? "r" : "ry"); return corners({ x: num(node, "cx") - rx, y: num(node, "cy") - ry, w: rx * 2, h: ry * 2 }); }
@@ -138,7 +140,7 @@ function shapePoints(node: El): Pt[] {
   return [];
 }
 const TRANSLATE = /^\s*translate\(\s*(-?[\d.]+)(?:[\s,]+(-?[\d.]+))?\s*\)\s*$/;
-function offset(node: El): Pt {
+export function offset(node: El): Pt {
   const text = attr(node, "transform");
   if (!text) return { x: 0, y: 0 };
   const found = TRANSLATE.exec(text);
@@ -157,7 +159,7 @@ const setRect = (node: El, box: Rect) => { node.attrs.set("x", r(box.x)); node.a
 
 type Moves = ((all: { point: (p: Pt) => Pt; box: (b: Rect) => Rect; frame: (b: Rect) => Rect }) => void)[];
 /** 描けた図から、吹き出しを置く計算に使う形を取り出し、広げた後の形を書き戻す口も返す。 */
-export function readScene(root: El, model: Model, tied: ReadonlySet<string> = NONE): { scene: Scene; apply: (stretches: Stretch[]) => void; lanes: string[]; moves: Moves } {
+export function readScene(root: El, model: Model, tied: ReadonlySet<string> = NONE): { scene: Scene; apply: (stretches: Stretch[]) => void; lanes: string[] } {
   const [x, y, w, h] = (attr(root, "viewBox") ?? "").split(/[\s,]+/).map(Number);
   if (![x, y, w, h].every(Number.isFinite)) throw new Error("図の大きさが分かりません");
   const scene: Scene = { view: { x, y, w, h }, lanes: [], groups: [], nodes: new Map(), blocks: [], lines: [], fences: [], joints: [] };
@@ -165,8 +167,21 @@ export function readScene(root: El, model: Model, tied: ReadonlySet<string> = NO
   for (const layer of kids(root)) {
     if (["style", "defs", "title", "desc"].includes(layer.name)) continue;
     if (hasClass(layer, "clusters")) for (const cluster of kids(layer)) {
-      if (hasClass(cluster, "mdk-region") || tied.has(attr(cluster, "data-id") ?? "")) continue;
+      if (tied.has(attr(cluster, "data-id") ?? "")) continue;
       const rects = kids(cluster).filter((child) => child.name === "rect"), text = kids(cluster).find((child) => child.name === "text");
+      if (hasClass(cluster, "mdk-region")) {
+        const path = kids(cluster)[0], d = attr(path, "d")!;
+        for (const loop of d.split("Z").filter(Boolean)) {
+          const points = steps(loop).flatMap(pointsOf);
+          points.forEach((b, i) => scene.fences.push({ a: points.at(i - 1)!, b }));
+        }
+        if (text) scene.blocks.push(titleBox(text));
+        undo.push(({ point }) => {
+          path.attrs.set("d", mapPath(d, point));
+          if (text) { const at = { x: num(text, "x"), y: num(text, "y") }, to = point(at); shiftText(text, { x: to.x - at.x, y: to.y - at.y }); }
+        });
+        continue;
+      }
       const title = rects.find((child) => hasClass(child, "swimlane-title")), body = rects.find((child) => hasClass(child, "swimlane-body"));
       if (body && title) { scene.lanes.push(rectOf(body)); scene.joints.push(...[rectOf(title)].map((box) => box.w > box.h ? { ...box, x: box.x, w: 0 } : { ...box, h: 0 })); lanes.push(attr(cluster, "data-id") ?? ""); }
       else if (rects[0]) { const box = rectOf(rects[0]); scene.groups.push(box); if (text) scene.blocks.push({ x: box.x, y: box.y, w: Math.max(40, Math.min(box.w, (num(text, "x") - box.x) * 2)), h: num(text, "y") - box.y + 4 }); }
@@ -218,7 +233,7 @@ export function readScene(root: El, model: Model, tied: ReadonlySet<string> = NO
     const all = <T>(one: (value: T, s: Stretch) => T) => (value: T) => stretches.reduce(one, value);
     for (const run of undo) run({ point: all(stretchPoint), box: all(shiftBox), frame: all(stretchFrame) });
   };
-  return { scene, apply, lanes, moves: undo };
+  return { scene, apply, lanes };
 }
 
 /** 角の丸い四角に、しっぽを付けた輪郭。別々に描くと、しっぽの付け根に線が残る。 */
@@ -286,21 +301,23 @@ function paintInPlace(root: El, model: Model, vertices: Vertex[], dark: boolean)
   }
 }
 
-/** メモか、結んだ囲みのある図の SVG。どちらも無い図や、ほかの種類の図なら null（呼ぶ側はいつもどおり描く）。 */
-export async function drawWithNotes(mermaid: Mermaid, id: string, source: string, dark: boolean, measure: Measure = roughMeasure): Promise<string | null> {
+/** メモ、結んだ囲み、縦のスイムレーンの経路を整える。対象外なら呼び側で通常どおり描く。 */
+export async function drawWithNotes(mermaid: Mermaid, id: string, source: string, dark: boolean, measure: Measure = roughMeasure, style: MermaidStyle = standardStyle): Promise<string | null> {
   // ソースを読む部品は LF の文書を前提にしている。
   const code = source.replace(/\r\n?/g, "\n");
-  if (!/brace|comment|mdkit_extension/.test(code) || !KINDS.has(kindOf(code)?.id ?? "")) return null;
+  const kind = kindOf(code)?.id;
+  if (!KINDS.has(kind ?? "") || kind !== "swimlane" && !/brace|comment|mdkit_extension/.test(code)) return null;
   const { parse } = await mermaid.prepare(code), model = parse.model as unknown as Model;
   const all = model.vertices.filter((vertex) => SHAPES.has(vertex.type ?? ""));
   const regions = regionsOf(code, treeOf(parse.ast as unknown as Ast, "Subgraph").filter((node) => kindOf(code)?.id !== "swimlane" || model.subgraphs?.some((group) => group.nodes.includes(node.name))).map((node) => ({ name: node.name, end: node.range.end })));
-  if (!all.length && !regions.length) return null;
-  const draw = async (text: string) => parseSvg((await mermaid.render(id, text, { config: { theme: dark ? "dark" : "default" } })).svg);
+  const vertical = kind === "swimlane" && (model.direction === "TB" || model.direction === "TD");
+  if (!all.length && !regions.length && !vertical) return null;
+  const draw = async (text: string) => parseSvg((await mermaid.render(id, text, { config: mermaidConfig(dark, style) })).svg);
   try {
     const lifted = notesOf(model), rest = await without(mermaid, code, lifted.map((item) => item.vertex.ast));
     if (rest !== null) {
       const root = await draw(rest);
-      if (float(root, model, lifted, regions, dark, measure)) {
+      if (float(root, model, lifted, regions, dark, measure, style)) {
         paintInPlace(root, model, all.filter((vertex) => !lifted.some((item) => item.vertex.id === vertex.id)), dark);
         return writeSvg(root);
       }
@@ -314,8 +331,15 @@ export async function drawWithNotes(mermaid: Mermaid, id: string, source: string
   return writeSvg(root);
 }
 
-/** 結んだ囲みを、全部を囲む 1 つの枠に替える。題は、いちばん上の枠の物をそのまま使う（Mermaid が線を避けて置いている）。 */
-function uniteRegions(root: El, model: Model, regions: string[][], scene: Scene, moves: Moves) {
+function titleBox(text: El): Rect {
+  const size = num(text, "font-size") || 14;
+  const wide = Math.max(0, ...text.children.map((child) => roughMeasure(typeof child === "string" ? child : child.children.join(""), size)));
+  return { x: num(text, "x") - 4, y: num(text, "y") - size - 2, w: wide + 8, h: size + 8 };
+}
+/** 結んだ囲みを、全部を囲む 1 つの枠に替える。 */
+function uniteRegions(root: El, model: Model, regions: string[][], scene: Scene, dark: boolean) {
+  const font = num(root, "font-size") || 14;
+  const frames: Rect[] = [];
   const layer = kids(root).find((child) => hasClass(child, "clusters"));
   const within = (group: string): string[] => (model.subgraphs?.find((item) => item.id === group)?.nodes ?? []).flatMap((name) => model.subgraphs?.some((item) => item.id === name) ? within(name) : [name]);
   for (const names of regions) {
@@ -324,29 +348,121 @@ function uniteRegions(root: El, model: Model, regions: string[][], scene: Scene,
     const live = found.some((part) => part.inside.length) ? found.filter((part) => part.inside.length) : found;
     if (!live.length) continue;
     const frame = boxAround(live.flatMap(({ box }) => [{ x: box.x, y: box.y }, { x: box.x + box.w, y: box.y + box.h }]))!;
-    const top = [...live].sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x)[0], text = kids(top.node).find((child) => child.name === "text");
     const own = new Set(live.flatMap((part) => part.inside)), grow = (box: Rect, by: number): Rect => ({ x: box.x - by, y: box.y - by, w: box.w + by * 2, h: box.h + by * 2 });
-    const keep = [...own].map((id) => grow(scene.nodes.get(id)!.box, 8));
-    if (text) { const wide = roughMeasure(kids(text).length ? "" : text.children.join(""), 14), left = num(text, "x") - (attr(text, "text-anchor") === "middle" ? wide / 2 : 0), title = { x: left - 4, y: num(text, "y") - 16, w: wide + 8, h: 22 }; keep.push(title); scene.blocks.push(title); }
+    const members = [...own].map((id) => scene.nodes.get(id)!.box);
+    // Mermaid は分岐をまたぐ空白までレーン内の枠に含めることがある。
+    // 結合した枠の上下は、所属する図形と見出しに必要な余白までにする。
+    if (members.length) {
+      const bottom = Math.min(frame.y + frame.h, Math.max(...members.map((b) => b.y + b.h)) + 20);
+      frame.y = Math.max(frame.y, Math.min(...members.map((b) => b.y)) - (font + 26));
+      frame.h = bottom - frame.y;
+    }
+    frames.push(frame);
+    const top = live[0];
+    const text = kids(top.node).find((child) => child.name === "text");
+    const keep = members.map((box) => grow(box, 8));
+    if (text) {
+      shiftText(text, { x: frame.x + 10 - num(text, "x"), y: frame.y + font + 8 - num(text, "y") });
+      text.attrs.set("font-size", String(font));
+      text.attrs.set("text-anchor", "start");
+      text.attrs.set("font-weight", "bold");
+      keep.push(titleBox(text));
+    }
     const loops = outline(frame, keep, [...scene.nodes].filter(([id]) => !own.has(id)).map(([, node]) => grow(node.box, 9)));
-    const path = el("path", { fill: "none", "stroke-width": 1.5, "stroke-linejoin": "round" });
-    for (const name of ["stroke", "stroke-dasharray"]) { const value = top.rect.attrs.get(name); if (value) path.attrs.set(name, value); }
-    const draw = (to: (p: Pt) => Pt) => path.attrs.set("d", loops.map((loop) => `${loop.map(to).map((p, index) => `${index ? "L" : "M"}${r(p.x)},${r(p.y)}`).join("")}Z`).join(""));
-    draw((p) => p);
-    for (const loop of loops) loop.forEach((b, index) => scene.fences.push({ a: loop.at(index - 1)!, b }));
-    moves.push(({ point, box }) => {
-      draw(point);
-      if (text) { const at = { x: num(text, "x"), y: num(text, "y"), w: 0, h: 0 }, to = box(at); shiftText(text, { x: to.x - at.x, y: to.y - at.y }); }
-    });
+    const stroke = attr(top.rect, "stroke") ?? "", dash = attr(top.rect, "stroke-dasharray");
+    const path = el("path", { fill: "none", "stroke-linejoin": "round",
+      stroke: /^#666(?:666)?$/i.test(stroke) || !stroke ? (dark ? "#acd4ff" : "#234466") : stroke,
+      "stroke-width": Math.max(dash ? 2.8 : 1.5, parseFloat(attr(top.rect, "stroke-width") ?? "") || 0),
+      d: loops.map((loop) => `${loop.map((p, index) => `${index ? "L" : "M"}${r(p.x)},${r(p.y)}`).join("")}Z`).join("") });
+    if (dash) path.attrs.set("stroke-dasharray", dash);
     const gone = new Set(found.map((part) => part.node));
     layer!.children = layer!.children.filter((child) => typeof child === "string" || !gone.has(child));
     layer!.children.push(el("g", { class: "cluster mdk-region", "data-id": names[0], "data-ast": `s:${astName(names[0])}` }, text ? [path, text] : [path]));
   }
+  return frames;
 }
 
-function float(root: El, model: Model, lifted: Lifted[], regions: string[][], dark: boolean, measure: Measure): boolean {
-  const { scene, apply, lanes, moves } = readScene(root, model, new Set(regions.flat()));
-  uniteRegions(root, model, regions, scene, moves);
+/** 隣り合う枠の間で、図形や矢印の曲がり角を切らずに余白を足す。 */
+function separateRegions(root: El, model: Model, frames: Rect[]) {
+  if (frames.length < 2) return;
+  const layout = readScene(root, model), stretches: Stretch[] = [];
+  let scene = layout.scene;
+  for (const axis of ["y", "x"] as const) {
+    const other = axis === "y" ? "x" : "y";
+    const end = (box: Rect, dir: "x" | "y") => dir === "x" ? box.x + box.w : box.y + box.h;
+    for (let i = 0; i < frames.length; i++) for (let j = 0; j < frames.length; j++) {
+      const a = frames[i], b = frames[j], gap = b[axis] - end(a, axis);
+      if (gap < 0 || gap >= 40 || a[other] >= end(b, other) || b[other] >= end(a, other)) continue;
+      const at = openings(scene, [], axis, b).find((cut) => cut > end(a, axis) && cut < b[axis]);
+      if (at === undefined) continue;
+      const s = { axis, at, by: 40 - gap };
+      scene = stretchScene(scene, s); stretches.push(s);
+      frames = frames.map((frame) => stretchFrame(frame, s));
+    }
+  }
+  if (stretches.length) {
+    layout.apply(stretches);
+    root.attrs.set("viewBox", [scene.view.x, scene.view.y, scene.view.w, scene.view.h].map(r).join(" "));
+    root.attrs.set("style", `max-width:${r(scene.view.w)}px`);
+  }
+}
+
+function routeLanes(root: El, model: Model, scene: Scene) {
+  const layer = (name: string) => kids(root).filter((g) => hasClass(g, name)).flatMap(kids);
+  const labels = layer("edgeLabels"), titles = layer("clusters").filter((g) => hasClass(g, "mdk-region"))
+    .flatMap((g) => kids(g).filter((child) => child.name === "text").map(titleBox));
+  const wires = layer("edgePaths").flatMap((group) => {
+    const paths = kids(group), path = paths[0], marker = paths[1];
+    if (!path || path.name !== "path") return [];
+    const points = steps(attr(path, "d")!).flatMap(pointsOf);
+    if (points.length < 2) return [];
+    const edge = model.edges.find((item) => item.ast === attr(group, "data-ast"));
+    const label = labels.find((el) => attr(el, "data-id") === attr(group, "data-id"));
+    const rect = label && kids(label).find((el) => el.name === "rect");
+    const box = rect && label ? { ...rectOf(rect), x: num(rect, "x") + offset(label).x, y: num(rect, "y") + offset(label).y } : undefined;
+    const wire: Wire = { points, label: box };
+    const movable = edge?.type === "arrow_point" && paths.length === 2 && hasClass(marker, "marker") && (!label || !!rect);
+    return [{ path, marker, edge, label, box, wire, movable, changed: false }];
+  });
+  for (const item of wires) {
+    if (!item.movable || !item.edge || !needsRoute(item.wire, titles, scene.fences)) continue;
+    const from = scene.nodes.get(item.edge.start), to = scene.nodes.get(item.edge.end);
+    if (!from || !to || from === to) continue;
+    const others = wires.filter((other) => other !== item);
+    const blocks = [...scene.nodes.values()].filter((n) => n !== from && n !== to).map((n) => n.box);
+    blocks.push(...titles);
+    for (const { wire, marker } of others) {
+      if (wire.label) blocks.push(wire.label);
+      // 矢じりの直前で飛び越すと、交点が接続先のように見えてしまう。
+      if (marker) {
+        const tip = wire.points.at(-1)!;
+        blocks.push({ x: tip.x - 1, y: tip.y - 1, w: 2, h: 2 });
+      }
+    }
+    const route = shortRoute(from.box, to.box, item.box, scene.view, blocks,
+      others.flatMap((e) => segments(e.wire.points)), scene.fences, from.outline !== "rect");
+    if (route) { item.wire = route; item.changed = true; }
+  }
+  // 同時に引き直す線同士は、交差する片方だけを飛び越させる。
+  for (const [index, item] of wires.entries()) if (item.changed) {
+    const { d, marker } = arrow(item.wire.points, wires.filter((e, i) => !e.changed || i < index).flatMap((e) => segments(e.wire.points)));
+    item.path.attrs.set("d", d); item.marker.attrs.set("d", marker);
+    if (item.label && item.box && item.wire.label) {
+      const at = offset(item.label);
+      item.label.attrs.set("transform", `translate(${r(at.x + item.wire.label.x - item.box.x)},${r(at.y + item.wire.label.y - item.box.y)})`);
+    }
+  }
+  return wires.some((item) => item.changed);
+}
+
+function float(root: El, model: Model, lifted: Lifted[], regions: string[][], dark: boolean, measure: Measure, style: MermaidStyle): boolean {
+  if (regions.length) {
+    const frames = uniteRegions(root, model, regions, readScene(root, model, new Set(regions.flat())).scene, dark);
+    separateRegions(root, model, frames);
+  }
+  let layout = readScene(root, model);
+  if (layout.lanes.length && (model.direction === "TB" || model.direction === "TD") && routeLanes(root, model, layout.scene)) layout = readScene(root, model);
+  const { scene, apply, lanes } = layout;
   const gone = new Set(lifted.map((item) => item.vertex.id)), groups = new Set((model.subgraphs ?? []).map((group) => group.id));
   // メモを除いたせいで、ほかの図形まで消えていないか。
   if (model.vertices.some((vertex) => !gone.has(vertex.id) && !groups.has(vertex.id) && !scene.nodes.has(vertex.id))) return false;
@@ -356,11 +472,19 @@ function float(root: El, model: Model, lifted: Lifted[], regions: string[][], da
     const home = lanes.indexOf(model.subgraphs?.find((group) => group.nodes.includes(vertex.id))?.id ?? "");
     return { id: vertex.id, targets: [...new Set(edges.map((edge) => edge.start === vertex.id ? edge.end : edge.start))], sizes: sizesOf(text, font, measure), home: Math.max(0, home) };
   });
-  const { scene: done, placed, stretches } = placeNotes(scene, notes);
+  const withNotes = placeNotes(scene, notes);
+  const vertical = lanes.length && (model.direction === "TB" || model.direction === "TD");
+  const titles = vertical && kids(root).find((child) => hasClass(child, "clusters"));
+  const widths = titles && lanes.map((id) => {
+    const group = kids(titles).find((item) => attr(item, "data-id") === id);
+    const label = group && kids(group).find((item) => item.name === "text");
+    return label ? Math.max(0, ...label.children.map((line) => measure(typeof line === "string" ? line : line.children.join(""), font / .93))) : 0;
+  });
+  const { scene: done, placed, stretches } = widths ? compactLanes(withNotes, widths, style.margin / 100) : withNotes;
   apply(stretches);
-  if (!placed.length) return true;
+  if (!placed.length && !stretches.length) return true;
   const drawn = placed.map((item) => { const own = lifted.find((one) => one.vertex.id === item.note.id)!; return drawNote(item, own, paintOf(model, own.vertex, dark), font); });
-  root.children.push(el("g", { class: "mdk-notes" }, [...drawn.flatMap((one) => one.lines), ...drawn.flatMap((one) => one.body)]));
+  if (placed.length) root.children.push(el("g", { class: "mdk-notes" }, [...drawn.flatMap((one) => one.lines), ...drawn.flatMap((one) => one.body)]));
   root.attrs.set("viewBox", [done.view.x, done.view.y, done.view.w, done.view.h].map(r).join(" "));
   root.attrs.set("style", `max-width:${r(done.view.w)}px`);
   return true;

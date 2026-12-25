@@ -6,6 +6,9 @@ export const prefRanges = {
   pageWidth: { min: 30, max: 100, step: 5, initial: 100 },
   /** 本文の文字の大きさ（px） */
   textSize: { min: 10, max: 32, step: 1, initial: 16 },
+  mermaidFont: { min: 10, max: 24, step: 1, initial: 14 },
+  mermaidStroke: { min: 1, max: 5, step: .5, initial: 2 },
+  mermaidMargin: { min: 50, max: 200, step: 10, initial: 100 },
   /** 吹き出しの列の幅（px） */
   commentWidth: { min: 180, max: 560, step: 20, initial: 280 },
   /** 画面全体の拡大（%）。exe だけが使う。ブラウザは自分のズームを持つ。 */
@@ -15,9 +18,10 @@ export type NumberPref = keyof typeof prefRanges;
 
 /** 読めない値は既定にする。覚えた値が壊れていても本文を読めなくしない。 */
 export function prefOf(name: NumberPref, raw: string | null): number {
-  const { min, max, initial } = prefRanges[name];
+  const { min, max, initial, step } = prefRanges[name];
   const value = raw === null || raw.trim() === "" ? NaN : Number(raw);
-  return Number.isFinite(value) ? Math.max(min, Math.min(max, Math.round(value))) : initial;
+  const precision = Math.min(step, 1);
+  return Number.isFinite(value) ? Math.max(min, Math.min(max, Math.round(value / precision) * precision)) : initial;
 }
 
 const cache = new Map<string, string | null>();

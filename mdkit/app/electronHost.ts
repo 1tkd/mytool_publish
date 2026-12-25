@@ -73,7 +73,7 @@ export function electronHost(api: MdkitNative, events: AppEvents): AppHost {
     },
     async suggestName(name) { const folder = doc ? parentPath(doc.id) : host.creationFolder; return availableName(name, folder ? (await host.list(folder)).map((entry) => entry.name) : []); },
     async newDocument(name) { return create(host.creationFolder, name, ""); },
-    dispose() { generation++; images.clear(); void api.allowImage(null); },
+    dispose() { generation++; doc = null; images.clear(); void api.allowImage(null); },
   };
   return host;
 }

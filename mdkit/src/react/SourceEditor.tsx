@@ -12,7 +12,7 @@ import { changeStarts, compareWith, sourceChanges } from "./sourceChanges.ts";
 import "./mdkit.css";
 
 /** 位置の数え方は position.ts と同じ。 */
-export interface SourceEditorHandle { top(): number; reveal(line: number): void; /** 前（-1）・次（1）の変更へ */ step(direction: -1 | 1): boolean; finder: Finder; focus(): void }
+export interface SourceEditorHandle { top(): number; reveal(line: number, hit?: { column: number; match: string }): void; /** 前（-1）・次（1）の変更へ */ step(direction: -1 | 1): boolean; finder: Finder; focus(): void }
 interface Props {
   value: string;
   onChange(value: string): void;
@@ -68,10 +68,16 @@ export function SourceEditor(props: Props) {
       const block = view.lineBlockAtHeight(view.scrollDOM.scrollTop);
       return view.state.doc.lineAt(block.from).number + Math.max(0, Math.min(0.999, (view.scrollDOM.scrollTop - block.top) / block.height));
     },
-    reveal(line) {
+    reveal(line, hit) {
       const view = editor.current;
       if (!view) return;
       const target = view.state.doc.line(Math.max(1, Math.min(view.state.doc.lines, Math.floor(line))));
+      if (hit && target.text.slice(hit.column - 1, hit.column - 1 + hit.match.length) === hit.match) {
+        const anchor = target.from + hit.column - 1;
+        view.dispatch({ selection: { anchor, head: anchor + hit.match.length }, effects: EditorView.scrollIntoView(anchor, { y: "center" }) });
+        view.focus();
+        return;
+      }
       // 画面に無い行の高さは推測なので、px ではなく文字の位置で頼む。折り返した長い行は、行の中の割合で近い文字へ。
       const at = target.from + Math.floor((line - Math.floor(line)) * target.length);
       view.dispatch({ effects: EditorView.scrollIntoView(at, { y: "start", yMargin: 0 }) });

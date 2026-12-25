@@ -249,6 +249,7 @@
 .md-body .mdk-mermaid-figure {
   position: relative;
   display: block;
+  text-align: center;
   width: 100%;
   padding: 0.6em;
   border: 1px solid var(--border, #d8dee4);
@@ -296,11 +297,20 @@
 .md-body .mdk-source { white-space: pre-wrap; overflow-wrap: anywhere; }
 .md-body .mdk-note { font-size: .85em; color: var(--muted-foreground, #57606a); }
 .mdk-zoom { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; background: var(--background, #fff); color: var(--foreground, #1f2328); }
-.mdk-zoom-bar { display: flex; min-height: 2rem; justify-content: flex-end; border-bottom: 1px solid var(--border, #d8dee4); padding: 0 .25rem; }
+.mdk-zoom-bar { display: flex; align-items: center; gap: .75rem; min-height: 2rem; justify-content: flex-end; border-bottom: 1px solid var(--border, #d8dee4); padding: 0 .25rem; }
+.mdk-zoom-bar span { color: var(--muted-foreground, #57606a); font-size: .8rem; }
 .mdk-zoom-close { display: inline-flex; align-items: center; gap: .25rem; padding: .25rem .5rem; border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; font-size: .75rem; }
 .mdk-zoom-close svg { width: 1rem; height: 1rem; }
-.mdk-zoom-scroll { min-height: 0; flex: 1; overflow: auto; padding: .75rem; touch-action: pan-x pan-y; }
-.mdk-zoom-scroll img { display: block; margin: auto; max-width: none; }
+.mdk-zoom-scroll { min-height: 0; flex: 1; overflow: auto; touch-action: none; cursor: zoom-out; overscroll-behavior: contain; scrollbar-width: none; outline: none; user-select: none; }
+.mdk-zoom-canvas { display: flex; align-items: center; justify-content: center; width: max-content; min-width: 100%; min-height: 100%; box-sizing: border-box; padding: 12px; }
+.mdk-zoom-canvas .mdk-mermaid-picture { flex: none; }
+.mdk-mermaid-picture > img { display: block; width: 100%; height: auto; }
+.mdk-connections { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; color: var(--primary, #0969da); }
+.mdk-connections :is(path, rect, ellipse) { vector-effect: non-scaling-stroke; }
+.mdk-connection-hit { pointer-events: stroke; fill: none; stroke: transparent; stroke-width: 12px; }
+.mdk-connection-label, .mdk-connection-node { pointer-events: all; fill: transparent; stroke: transparent; }
+.mdk-connection-node[data-lit], [data-lit] > .mdk-connection-label { fill: currentColor; fill-opacity: .12; stroke: currentColor; stroke-opacity: .85; stroke-width: 2px; }
+.mdk-connection-line { fill: none; stroke: currentColor; stroke-width: 3.5px; stroke-linejoin: round; stroke-linecap: round; stroke-opacity: .9; }
 
 /* 表の絞り込みと、列の決まり（選択肢・チェックボックス）。表示と直接編集で同じ見た目。 */
 .md-body .mdk-row-hidden {

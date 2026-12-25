@@ -5,7 +5,7 @@ import type { Node as ProseNode } from "@milkdown/kit/prose/model";
 import type { MdHost } from "../host.ts";
 import { SafeImage } from "./SafeImage.tsx";
 import { destinationOf, followLink } from "./links.ts";
-import { MermaidBlock } from "./mermaid.tsx";
+import { MermaidBlock, type ZoomTarget } from "./mermaid.tsx";
 import { DiagramEditor } from "./DiagramEditor.tsx";
 import { isDiagram, SOURCE_OPEN } from "./diagramCaret.ts";
 import { closeHistory, redo, undo } from "@milkdown/kit/prose/history";
@@ -23,7 +23,7 @@ function RichImage({ node, host }: { node: ProseNode; host: MdHost }) {
 const linkAt = (event: MouseEvent) => event.target instanceof Element ? event.target.closest<HTMLElement>("[data-mdk-href]") : null;
 
 /** node view は表示だけを置き換える。保存される属性とコードの文字は元の node に残す。 */
-export function richViews(getHost: () => MdHost, onHash: (hash: string) => boolean, onZoom: (url: string) => void, onClearFilter: (pos: number) => void) {
+export function richViews(getHost: () => MdHost, onHash: (hash: string) => boolean, onZoom: (target: ZoomTarget) => void, onClearFilter: (pos: number) => void) {
   const refreshers = new Set<() => void>();
   let disposed = false;
   const props: EditorProps = {

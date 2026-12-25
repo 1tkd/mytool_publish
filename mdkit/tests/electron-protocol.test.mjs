@@ -89,6 +89,30 @@ test("Electron の殻は窓を隔離し、dist の外と未登録の画像を配
   await assert.rejects(ipc.get("mdkit:image")(event, path.resolve(dirname, "secret.txt")));
   // 窓ごとに、最初に開くファイル・画像の許可・見張りを分ける。
   const file = path.resolve(dirname, "資料.md");
+  const revealed = [], trashed = [];
+  let responseId = 0, ino = 1;
+  mockFs.lstat = async (name) => ({ ino, isFile: () => name === file });
+  electron.shell.showItemInFolder = (name) => revealed.push(name);
+  electron.shell.trashItem = async (name) => trashed.push(name);
+  electron.dialog.showMessageBox = async (owner, options) => {
+    assert.equal(owner, window); assert.equal(options.detail, file);
+    assert.equal(options.defaultId, 0); assert.equal(options.cancelId, 0);
+    if (responseId === 2) ino++;
+    return { response: responseId ? 1 : 0 };
+  };
+  for (const bad of ["a.md", path.resolve(dirname, "folder.md"), path.resolve(dirname, "a.exe")]) {
+    await assert.rejects(ipc.get("mdkit:reveal-file")(event, bad));
+    await assert.rejects(ipc.get("mdkit:trash-file")(event, bad));
+  }
+  await ipc.get("mdkit:reveal-file")(event, file);
+  assert.deepEqual(revealed, [file]);
+  assert.equal(await ipc.get("mdkit:trash-file")(event, file), "cancel");
+  responseId = 2;
+  assert.equal(await ipc.get("mdkit:trash-file")(event, file), "busy");
+  assert.deepEqual(trashed, []);
+  responseId = 1;
+  assert.equal(await ipc.get("mdkit:trash-file")(event, file), "trashed");
+  assert.deepEqual(trashed, [file]);
   for (const bad of [path.resolve(dirname, "a.exe"), "a.md", 1, undefined]) await assert.rejects(ipc.get("mdkit:open-window")(event, bad));
   await ipc.get("mdkit:open-window")(event, file);
   assert.equal(opened.length, 2); assert.deepEqual([opened[1].options.x, opened[1].options.y], [32, 32]);
@@ -100,6 +124,8 @@ test("Electron の殻は窓を隔離し、dist の外と未登録の画像を配
   await ipc.get("mdkit:image")(event, null);
   assert.equal((await image(new Request(imageUrl))).status, 404); assert.equal((await image(new Request(other))).status, 200);
   await ipc.get("mdkit:watch")(second, file); watched.get(file)();
+  assert.equal(await ipc.get("mdkit:trash-file")(event, file), "busy");
+  assert.deepEqual(trashed, [file]);
   assert.deepEqual(opened[1].sent, [["mdkit:changed", file]]); assert.deepEqual(opened[0].sent, []);
   await assert.rejects(ipc.get("mdkit:watch")(second, "a.md"));
   await ipc.get("mdkit:watch")(second, file);

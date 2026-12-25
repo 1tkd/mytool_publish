@@ -8,7 +8,7 @@ import { DiagramMarks, NoteLine, useDiagramChanges } from "./DiagramMarks.tsx";
 import { areaOf, centerOf, inside, type Box, type Place, type Point } from "./diagramFigure.ts";
 import { iconOf } from "./diagramIcons.tsx";
 import { readSheet, useSheet } from "./diagramSheet.ts";
-import { DiagramPicture, useDiagram, useExport } from "./mermaid.tsx";
+import { DiagramPicture, useDiagram, useExport, type ZoomTarget } from "./mermaid.tsx";
 
 /** 引いている途中の線。`edge` があれば、その線の端を別の項目へ付け替えている。 */
 interface Pull { from: string; start: Point; now: Point; edge?: { id: string; end: "from" | "to" }; /** 押して離しただけ。次に押した所へつなぐ */ sticky: boolean }
@@ -21,7 +21,7 @@ interface Props {
   onOpen(open: boolean): void;
   onChange(code: string): void;
   onHistory(redo: boolean): void;
-  onZoom(url: string): void;
+  onZoom(target: ZoomTarget): void;
   save?: SaveFile | null;
 }
 
@@ -414,7 +414,7 @@ export function DiagramEditor({ code, before, open, onOpen, onChange, onHistory,
         {button("元に戻す（Ctrl+Z）", Undo2, () => { setPull(null); setTip(null); setWriting(null); onHistory(false); focus(); })}
         {button("やり直す（Ctrl+Y）", Redo2, () => { setPull(null); setTip(null); setWriting(null); onHistory(true); focus(); })}
         {output.can && button("図を書き出す（PNG・SVG）", Download, output.open, { disabled: !drawn || error !== null, menu: true })}
-        {button("大きく表示", Maximize2, () => { if (drawn) onZoom(drawn.url); }, { disabled: !drawn })}
+        {button("大きく表示", Maximize2, () => { if (drawn) onZoom({ drawn }); }, { disabled: !drawn })}
         {button(open ? "ソースを隠す" : "ソースを下に表示", SquareCode, () => onOpen(!open), { pressed: open })}
       </div>
     </div>

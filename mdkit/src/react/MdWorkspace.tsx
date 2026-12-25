@@ -34,7 +34,7 @@ export interface MdWorkspaceHandle {
   openConvert(): void;
   /** 読んでいる位置（元の本文の行、小数つき）。モードが変わっても同じ所を指す。 */
   position(): number;
-  reveal(line: number): void;
+  reveal(line: number, hit?: { column: number; match: string }): void;
   /** 本文が出てから行う。直接編集は少し遅れてできる。 */
   whenReady(run: () => void): void;
   openFind(replace: boolean): void;
@@ -287,11 +287,11 @@ export function MdWorkspace(props: Props) {
   };
   // モードを替えて着いた位置。動かさずに次のモードへ替えたら、測り直さずこれを渡す（短い画面では、測ると別の行になる）。
   const settled = useRef<number | null>(null);
-  const reveal = (to: number) => {
+  const reveal = (to: number, hit?: { column: number; match: string }) => {
     settled.current = to;
     line.current = Math.floor(to);
     if (mode === "rich") rich.current?.whenReady(() => rich.current?.reveal(to));
-    else if (mode === "source" || mode === "split") sourceEditor.current?.reveal(to);
+    else if (mode === "source" || mode === "split") sourceEditor.current?.reveal(to, hit);
     else if (scroller.current) showLine(scroller.current, () => markedSpans(scroller.current!, blockLines(value)), to);
   };
   const kept = useRef<number | null>(null);

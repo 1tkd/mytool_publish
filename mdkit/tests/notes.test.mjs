@@ -100,10 +100,10 @@ test("指定した色は使い、読めない組み合わせだけ直す", () =>
   for (const dark of [true, false]) for (const styles of [[], ["color:#333"], ["color:#eee"], ["fill:#123456", "color:#222"], ["fill:red"]]) { const { fill, ink } = paint(styles, dark); assert.ok(contrast(fill, ink) >= 4.5, `${styles} ${dark}`); }
 });
 
-test("Windows の改行のソースも同じに描き、メモの無い図・ほかの図には手を出さない", async () => {
+test("Windows の改行も同じに描き、縦のスイムレーンはメモがなくても経路を整える", async () => {
   const code = sample("TB", 8, 2);
   assert.equal(await drawWithNotes(mermaid, "t", code.replace(/\n/g, "\r\n"), false), await drawWithNotes(mermaid, "t", code, false));
-  assert.equal(await drawWithNotes(mermaid, "t", 'swimlane TB\n  subgraph a ["あ"]\n    A --> B\n  end', false), null);
+  assert.match(await drawWithNotes(mermaid, "t", 'swimlane TB\n  subgraph a ["あ"]\n    A --> B\n  end', false), /edgePaths/);
   assert.equal(await drawWithNotes(mermaid, "t", 'flowchart TB\n  A --> B', false), null);
   assert.equal(await drawWithNotes(mermaid, "t", 'sequenceDiagram\n  A->>B: comment', false), null);
 });
@@ -159,6 +159,57 @@ for (const code of [REGION, REGION.replace("swimlane TB", "swimlane LR"), REGION
   root.children = root.children.filter((c) => typeof c === "string" || !hasClass(c, "mdk-notes"));
   const { scene } = readScene(root, model);
   for (const [id, { box: b }] of scene.nodes) assert.equal(insideOf(d, { x: b.x + b.w / 2, y: b.y + b.h / 2 }), ["R", "C", "D"].includes(id), id);
+});
+test("レーン内の空白が前のグループまで伸びても、二つの枠と題が重ならない", async () => {
+  const code = `swimlane TB
+  subgraph left ["左"]
+    subgraph a1 ["前半"]
+      A["入力"]
+      B["確認"]
+      C["完了"]
+    end
+    %% mdkit_extension group: 1
+    subgraph a2 ["後半"]
+      D["開始"]
+      E["完了"]
+    end
+    %% mdkit_extension group: 2
+  end
+  subgraph right ["右"]
+    X{"分岐"}
+    subgraph b1 ["前半"]
+      F["受付"]
+      G["登録"]
+    end
+    %% mdkit_extension group: 1
+    subgraph b2 ["後半"]
+      H["更新"]
+    end
+    %% mdkit_extension group: 2
+  end
+  X -->|通常| F --> A --> B --> G --> C
+  C --> D --> H --> E`;
+  const renderer = {
+    prepare: (source) => mermaid.prepare(source),
+    async render(...args) {
+      const root = parseSvg((await mermaid.render(...args)).svg);
+      // 分岐の配置次第で Mermaid が返す、所属する図形より大幅に上から始まる枠を再現する。
+      const [rect, label] = kids(all(root).find((node) => attr(node, "data-id") === "a2"));
+      rect.attrs.set("height", String(Number(attr(rect, "height")) + 300));
+      for (const item of [rect, label]) item.attrs.set("y", String(Number(attr(item, "y")) - 300));
+      return { svg: writeSvg(root) };
+    },
+  };
+  const root = parseSvg(await drawWithNotes(renderer, "t", code, false));
+  const bounds = all(root).filter((c) => hasClass(c, "mdk-region")).map((node) => {
+    const [path, title] = kids(node);
+    const ys = attr(path, "d").slice(1, -1).split("L").map((pair) => Number(pair.split(",")[1]));
+    assert.equal(ys.length, 4);
+    assert.ok(Math.min(...ys) < Number(attr(title, "y")) && Number(attr(title, "y")) < Math.max(...ys));
+    return [Math.min(...ys), Math.max(...ys)];
+  });
+  assert.equal(bounds.length, 2);
+  assert.ok(bounds[1][0] - bounds[0][1] >= 39.99);
 });
 test("フロー図のメモも吹き出しになる", async () => {
   const { notes } = await check('flowchart TB\n  A["受付"] -->|はい| B{"良いか"}\n  B --> C\n  B --> D\n  subgraph g ["組"]\n    D --> E\n  end\n  N@{ shape: brace, label: "番号の桁数を確かめる" } -.- B\n  M@{ shape: brace, label: "控えを残す" } -.- E');

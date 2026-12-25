@@ -16,6 +16,8 @@ export interface MdkitNative {
   watchFile(path: string | null): Promise<void>;
   onFileChanged(cb: (path: string) => void): () => void;
   openWindow(path: string | null): Promise<void>;
+  revealFile(path: string): Promise<void>;
+  trashFile(path: string): Promise<"cancel" | "busy" | "trashed">;
   initialFile(): Promise<string | null>;
   onOpenFile(cb: (path: string) => void): () => void;
   /** null は文書を替えたときに画像の許可を捨てる。URL は主プロセスが発行する。 */

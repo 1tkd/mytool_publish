@@ -1,10 +1,15 @@
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { Connections } from "./Connections.tsx";
+import { connectionsOf } from "./diagramInteraction.ts";
 import { Download, Maximize2, SquareCode } from "lucide-react";
 import { ContextMenu, type MenuState } from "./ContextMenu.tsx";
 import { measureFigure, type Figure } from "./diagramFigure.ts";
 import { exportDiagram, type SaveFile } from "./diagramExport.ts";
 import { DiagramMarks, NoteLine, useDiagramChanges } from "./DiagramMarks.tsx";
 import { drawWithNotes, type Measure } from "../core/diagrams/noteDraw.ts";
+import { mermaidConfig, type MermaidStyle } from "../core/diagrams/mermaidStyle.ts";
+import { styleEdgeLabels } from "../core/diagrams/edgeLabels.ts";
+import { readDiagramPrefs, useDiagramPrefs } from "./diagramPrefs.ts";
 import { loadMermaid, useSheet } from "./diagramSheet.ts";
 
 let blocked: boolean | null = null;
@@ -44,11 +49,18 @@ function enqueue<T>(job: () => Promise<T>): Promise<T> {
 let seq = 0;
 
 /** `<img>` で出すために、大きさを属性で持たせる（Mermaid の SVG は `width="100%"` と style の max-width で大きさを決めている）。 */
-function fitSvg(svg: string): { svg: string; width: number; height: number } {
+function fitSvg(svg: string, style: MermaidStyle): { svg: string; width: number; height: number } {
   // DOMParser の文書はスクリプトを動かさない（画面とは別の、表示されない文書）。
   const root = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
   if (root.nodeName !== "svg") throw new Error("図を SVG として読めません");
   const box = (root.getAttribute("viewBox") ?? "").trim().split(/[\s,]+/).map(Number);
+  if (style.stroke !== 2) {
+    for (const element of root.querySelectorAll("[stroke-width]")) {
+      const value = element.getAttribute("stroke-width")!;
+      if (!/^\d*\.?\d+(px)?$/.test(value)) continue;
+      element.setAttribute("stroke-width", String(parseFloat(value) * style.stroke / 2));
+    }
+  }
   const good = box.length === 4 && box.every(Number.isFinite) && box[2] > 0 && box[3] > 0;
   const [width, height] = good ? [Math.ceil(box[2]), Math.ceil(box[3])] : [300, 150];
   if (good) { root.setAttribute("width", String(width)); root.setAttribute("height", String(height)); }
@@ -65,10 +77,12 @@ const measureText: Measure = (text, size) => {
 };
 
 /** 図を、それだけで開ける 1 つの SVG にする。 */
-export const drawSvg = (code: string, dark: boolean): Promise<{ svg: string; width: number; height: number }> => enqueue(async () => {
+export const drawSvg = (code: string, dark: boolean, style = readDiagramPrefs()): Promise<{ svg: string; width: number; height: number }> => enqueue(async () => {
   const mermaid = await loadMermaid();
   const id = `mdkit-mermaid-${++seq}`;
-  return fitSvg(await drawWithNotes(mermaid, id, code, dark, measureText) ?? (await mermaid.render(id, code, { config: { theme: dark ? "dark" : "default" } })).svg);
+  const svg = await drawWithNotes(mermaid, id, code, dark, measureText, style) ??
+    (await mermaid.render(id, code, { config: mermaidConfig(dark, style) })).svg;
+  return fitSvg(styleEdgeLabels(svg, style), style);
 });
 
 const isDark = () => document.documentElement.classList.contains("dark");
@@ -79,6 +93,7 @@ function watchDark(run: () => void): () => void {
 }
 
 export interface Drawn { code: string; dark: boolean; url: string; figure: Figure }
+export interface ZoomTarget { drawn: Drawn; focus?: { x: number; y: number } }
 
 /**
  * ソースを図にする。描き直す間と、書きかけで図にならない間は、前の図を返し続ける（打つたびに消えて下の本文が動かないように）。
@@ -86,6 +101,7 @@ export interface Drawn { code: string; dark: boolean; url: string; figure: Figur
 export function useDiagram(code: string, allowed: boolean): { drawn: Drawn | null; error: string | null } {
   // テーマを替えたら図も描き直す。直接編集の中の図は別の React の根なので、上から渡さず自分で見る。
   const dark = useSyncExternalStore(watchDark, isDark, () => false);
+  const style = useDiagramPrefs();
   const [drawn, setDrawn] = useState<Drawn | null>(null);
   const [error, setError] = useState<{ code: string; text: string } | null>(null);
   useEffect(() => {
@@ -93,7 +109,7 @@ export function useDiagram(code: string, allowed: boolean): { drawn: Drawn | nul
     let active = true;
     // 続けて打っている途中の物まで描かない。
     const timer = setTimeout(() => {
-      drawSvg(code, dark).then(
+      drawSvg(code, dark, style).then(
         ({ svg }) => {
           if (!active) return;
           setDrawn({ code, dark, url: URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" })), figure: measureFigure(svg) });
@@ -102,16 +118,29 @@ export function useDiagram(code: string, allowed: boolean): { drawn: Drawn | nul
         // `message` は何行にもなるので、あれば短い方を出す。
         (e) => active && setError({ code, text: e?.shortMessage ? `${e.line ? `${e.line} 行目: ` : ""}${e.shortMessage}` : e instanceof Error ? e.message : String(e) }),
       );
-    }, drawn ? 60 : 0);
+    }, drawn ? 120 : 0);
     return () => { active = false; clearTimeout(timer); };
-  }, [allowed, code, dark]);
+  }, [allowed, code, dark, style]);
   useEffect(() => () => { if (drawn) URL.revokeObjectURL(drawn.url); }, [drawn]);
   return { drawn, error: error?.code === code ? error.text : null };
 }
 
 /** 図の絵と、それにぴったり重ねる層。`viewBox` を揃えるので、縮めて出しても位置が合う。 */
-export function DiagramPicture({ drawn, stale, children }: { drawn: Drawn; stale?: boolean; children?: ReactNode }) {
-  return <span className="mdk-mermaid-picture" data-stale={stale || undefined}><img src={drawn.url} alt="Mermaid の図" draggable={false} />{children}</span>;
+export function DiagramPicture({ drawn, stale, children, style }: { drawn: Drawn; stale?: boolean; children?: ReactNode; style?: CSSProperties }) {
+  const reading = useSheet(drawn.code);
+  const connections = useMemo(() => connectionsOf(reading?.code === drawn.code ? reading.sheet?.items ?? [] : [], drawn.figure), [reading, drawn]);
+  const [hover, setHover] = useState<string | null>(null);
+  const { width, height } = drawn.figure.view;
+  return <span className="mdk-mermaid-picture" data-stale={stale || undefined}
+    style={{ aspectRatio: `${width} / ${height}`, width: `min(100%, ${width * 3}px, max(${width}px, ${80 * width / height}vh))`, ...style }}
+    onPointerOver={(event) => {
+      if (event.pointerType !== "touch" && event.target instanceof Element) setHover(event.target.closest("[data-item]")?.getAttribute("data-item") ?? null);
+    }}
+    onPointerLeave={() => setHover(null)}>
+    <img src={drawn.url} alt="Mermaid の図" draggable={false} />
+    {!stale && connections.length > 0 && <Connections view={drawn.figure.view} connections={connections} hover={hover} />}
+    {children}
+  </span>;
 }
 
 /** 「書き出す」のメニュー。 */
@@ -132,7 +161,7 @@ export function useExport(code: string, save: SaveFile | null | undefined) {
 
 interface BlockProps {
   code: string;
-  onZoom: (url: string) => void;
+  onZoom: (target: ZoomTarget) => void;
   allowed: boolean;
   /** 前のソース。新しく足した図なら空。変更を見せないなら null。 */
   before?: string | null;
@@ -157,9 +186,13 @@ export function MermaidBlock({ code, onZoom, allowed, before = null, hasSource =
     <div className="mdk-mermaid-corner">
       {!hasSource && <button type="button" aria-pressed={open} title={open ? "ソースを隠す" : "ソースを下に表示"} aria-label="ソース" onClick={() => setOpen(!open)}><SquareCode aria-hidden /></button>}
       {output.can && <button type="button" title="PNG・SVG で保存" aria-label="図を書き出す" aria-haspopup="menu" onClick={output.open}><Download aria-hidden /></button>}
-      <button type="button" title="大きく表示" aria-label="大きく表示" onClick={() => onZoom(drawn.url)}><Maximize2 aria-hidden /></button>
+      <button type="button" title="大きく表示" aria-label="大きく表示" onClick={() => onZoom({ drawn })}><Maximize2 aria-hidden /></button>
     </div>
-    <button type="button" className="mdk-mermaid-figure" title="大きく表示" onClick={() => onZoom(drawn.url)}>
+    <button type="button" className="mdk-mermaid-figure" title="クリックで拡大" onClick={(event) => {
+      const box = event.currentTarget.querySelector("img")?.getBoundingClientRect();
+      onZoom({ drawn, focus: event.detail && box?.width && box.height
+        ? { x: (event.clientX - box.left) / box.width, y: (event.clientY - box.top) / box.height } : undefined });
+    }}>
       <DiagramPicture drawn={drawn}>{changes && now?.sheet && drawn.code === code && <DiagramMarks figure={drawn.figure} sheet={now.sheet} changed={changes.items} />}</DiagramPicture>
     </button>
     {output.view}

@@ -37,6 +37,7 @@ import { refreshChanges, richChanges } from "./richChanges.ts";
 import { diagramCaret } from "./diagramCaret.ts";
 import { closeEmptyGap, enterGap, gapAtEvent, handleGapKey, richGaps } from "./richGaps.ts";
 import { ZoomView } from "./MarkdownView.tsx";
+import type { ZoomTarget } from "./mermaid.tsx";
 import type { Finder, FindResult } from "./finder.ts";
 import { richFind, richFinder } from "./richFind.ts";
 import { cellInfo, chooseValue, handleTableKey, hiddenHere, infoAt, richTables, type TableHandlers } from "./richTables.ts";
@@ -110,7 +111,7 @@ export function RichEditor(props: Props) {
   const [form, setForm] = useState<"link" | "image" | null>(null);
   const [url, setUrl] = useState("");
   const [alt, setAlt] = useState("");
-  const [zoom, setZoom] = useState<string | null>(null);
+  const [zoom, setZoom] = useState<ZoomTarget | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [filterAt, setFilterAt] = useState<{ anchor: DOMRect; pos: number; col: number } | null>(null);
   const [columnAt, setColumnAt] = useState<{ pos: number; col: number } | null>(null);
@@ -519,7 +520,7 @@ export function RichEditor(props: Props) {
         onLeave={() => editor.current?.action((ctx) => ctx.get(editorViewCtx).focus())} /></div>
     {menu && <ContextMenu menu={menu} onClose={(restore) => { setMenu(null); preview(null); if (restore) editor.current?.action((ctx) => ctx.get(editorViewCtx).focus()); }} />}
     {tablePanels()}
-    {zoom !== null && <ZoomView url={zoom} onClose={() => setZoom(null)} />}
+    {zoom !== null && <ZoomView target={zoom} onClose={() => setZoom(null)} />}
   </div>;
 }
 

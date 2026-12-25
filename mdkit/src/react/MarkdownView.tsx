@@ -1,5 +1,6 @@
 import "./markdown.css";
-import { Component, createContext, memo, useCallback, useContext, useEffect, useMemo, useState, type ComponentProps, type ErrorInfo, type ReactNode } from "react";
+import { Component, createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ErrorInfo, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import Markdown, { defaultUrlTransform, type Components, type ExtraProps, type Options, type UrlTransform } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
@@ -15,7 +16,8 @@ import { rehypeSourceLines } from "./sourceLines.ts";
 import { rehypeComments } from "./comments.ts";
 import { rehypeChanges } from "./viewChanges.ts";
 import { remarkCjkJoin, remarkDropFrontmatter } from "../core/cjk.ts";
-import { MermaidBlock } from "./mermaid.tsx";
+import { DiagramPicture, MermaidBlock, type ZoomTarget } from "./mermaid.tsx";
+import { panOffset, zoomScale } from "./diagramInteraction.ts";
 import { sanitizeSchema } from "./schema.ts";
 import { FiltersContext, MdCell, MdHead, MdRow, MdTable, rehypeTables } from "./viewTables.tsx";
 import { TableFilters } from "../core/tableFilter.ts";
@@ -27,7 +29,7 @@ interface MdContextValue {
   hasSource: boolean;
   showExternal(): void;
   follow(href: string): void;
-  zoom(url: string): void;
+  zoom(target: ZoomTarget): void;
 }
 const MdContext = createContext<MdContextValue | null>(null);
 function useMd(): MdContextValue {
@@ -101,8 +103,35 @@ function MdPre({ node, ...props }: ComponentProps<"pre"> & ExtraProps) {
 const COMPONENTS: Components = { a: MdLink, img: MdImage, table: MdTable, tr: MdRow, th: MdHead, td: MdCell, input: MdInput, pre: MdPre };
 
 /** 図を大きく出す（本文の上に重ねる。スマホの窓の外へは出さない: 画面全体に重ねると Android の下のボタンに掛かる）。 */
-export function ZoomView({ url, onClose }: { url: string; onClose: () => void }) {
-  const pinch = usePinchZoom(url);
+export function ZoomView({ target, onClose }: { target: ZoomTarget; onClose: () => void }) {
+  const anchor = useRef<HTMLSpanElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const [parent, setParent] = useState<Element | null>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const focus = useRef(target.focus ?? { x: .5, y: .5 });
+  const pinch = usePinchZoom(target.drawn.url);
+  const { width, height } = target.drawn.figure.view;
+  const touch = matchMedia("(pointer: coarse)").matches;
+  const scale = touch ? Math.min(3, size.width / width, size.height / height) : zoomScale(width, size.width);
+  // 本文がスクロールしていても、閉じるボタンと図は窓の中に置く。
+  useLayoutEffect(() => {
+    setParent(anchor.current?.closest(".mdk-workspace") ?? anchor.current?.parentElement ?? null);
+  }, []);
+  useLayoutEffect(() => {
+    const element = viewport.current;
+    if (!element) return;
+    const previous = document.activeElement;
+    element.focus({ preventScroll: true });
+    const resize = () => setSize({ width: Math.max(1, element.clientWidth - 24), height: Math.max(1, element.clientHeight - 24) });
+    const observer = new ResizeObserver(resize);
+    resize(); observer.observe(element);
+    return () => { observer.disconnect(); if (previous instanceof HTMLElement) previous.focus({ preventScroll: true }); };
+  }, [parent]);
+  const pan = (element: HTMLElement) => {
+    element.scrollLeft = panOffset(element.scrollWidth, element.clientWidth, focus.current.x);
+    element.scrollTop = panOffset(element.scrollHeight, element.clientHeight, focus.current.y);
+  };
+  useLayoutEffect(() => { if (viewport.current) pan(viewport.current); }, [size, parent]);
   useEffect(() => {
     // capture: 広げた md の画面の Esc より先に取り、図だけを閉じる。
     const onKey = (e: KeyboardEvent) => {
@@ -113,24 +142,31 @@ export function ZoomView({ url, onClose }: { url: string; onClose: () => void })
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
-  return (
+  if (!parent) return <span hidden ref={anchor} />;
+  return createPortal(
     <div role="dialog" aria-label="図を大きく表示" className="mdk-zoom">
       <div className="mdk-zoom-bar">
+        <span>{touch ? "ピンチで拡大・縮小" : "マウス移動で表示位置を変更　クリックで戻る"}</span>
         <button type="button" className="mdk-zoom-close" onClick={onClose}>
           <X />
           閉じる
         </button>
       </div>
-      <div className="mdk-zoom-scroll" {...pinch.handlers}>
-        <img
-          src={url}
-          alt="Mermaid の図"
-          draggable={false}
-          className="mdk-zoom-img"
-          style={pinch.zoomed ? { transform: `translate(${pinch.zoom.x}px, ${pinch.zoom.y}px) scale(${pinch.zoom.scale})` } : undefined}
-        />
+      <div className="mdk-zoom-scroll" tabIndex={-1} ref={viewport} {...pinch.handlers}
+        onClick={onClose}
+        onPointerMove={(event) => {
+          pinch.handlers.onPointerMove(event);
+          if (event.pointerType !== "mouse" || event.buttons) return;
+          const el = event.currentTarget, box = el.getBoundingClientRect();
+          focus.current = { x: (event.clientX - box.left - 12) / (box.width - 24), y: (event.clientY - box.top - 12) / (box.height - 24) };
+          pan(el);
+        }}>
+        <div className="mdk-zoom-canvas">
+          <DiagramPicture drawn={target.drawn} style={{ width: width * scale, maxWidth: "none",
+            transform: pinch.zoomed ? `translate(${pinch.zoom.x}px, ${pinch.zoom.y}px) scale(${Math.min(pinch.zoom.scale, 3 / scale)})` : undefined }} />
+        </div>
       </div>
-    </div>
+    </div>, parent
   );
 }
 
@@ -194,7 +230,7 @@ class RenderGuard extends Component<{ fallback: (error: string) => ReactNode; ch
 /** 本文の外への操作は MdHost に渡す。見出しのスクロール枠は呼ぶ側が指定する。 */
 export function MarkdownView({ text, before = null, host, onHash, hasSource = false, filters }: { /** 表の絞り込み。省くと、この部品の中だけで覚える。 */ filters?: TableFilters; text: string; /** 隣にソースが出ているので、図の下にはソースを出さない。 */ hasSource?: boolean; /** これと比べた変更を重ねて見せる。 */ before?: string | null; host: MdHost; onHash: (hash: string) => boolean }) {
   const [external, setExternal] = useState(false);
-  const [zoomed, setZoomed] = useState<string | null>(null);
+  const [zoomed, setZoomed] = useState<ZoomTarget | null>(null);
   const closeZoom = useCallback(() => setZoomed(null), []);
   const follow = useCallback((href: string) => {
     followLink(href, host, onHash);
@@ -202,7 +238,7 @@ export function MarkdownView({ text, before = null, host, onHash, hasSource = fa
   const context = useMemo<MdContextValue>(() => ({ host, external, hasSource, showExternal: () => setExternal(true), follow, zoom: setZoomed }), [host, external, hasSource, follow]);
   const [own] = useState(() => new TableFilters());
   return <FiltersContext.Provider value={filters ?? own}><MdContext.Provider value={context}>
-    {zoomed !== null && <ZoomView url={zoomed} onClose={closeZoom} />}
+    {zoomed !== null && <ZoomView target={zoomed} onClose={closeZoom} />}
     <RenderGuard key={`${before === null}${text}`} fallback={(error) => <><p className="mdk-note">整形できませんでした（{error}）。素のテキストで出します。</p><pre className="mdk-source">{text}</pre></>}>
       <RenderedMarkdown text={text} before={before} />
     </RenderGuard>

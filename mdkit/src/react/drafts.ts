@@ -18,6 +18,10 @@ export function getDraft(id: string): MdDraft | undefined { return drafts.get(id
 export function setDraft(id: string, draft: MdDraft): void { drafts.set(id, { ...draft }); }
 export function clearDraft(id: string): void { drafts.delete(id); }
 export function draftCount(): number { return drafts.size; }
+export function hasDraftIgnoringCase(id: string): boolean {
+  for (const key of drafts.keys()) if (key.toLowerCase() === id.toLowerCase()) return true;
+  return false;
+}
 
 export function resumeDraft(id: string, original: string, base: MdSaveBase): MdDraft {
   const draft = getDraft(id);

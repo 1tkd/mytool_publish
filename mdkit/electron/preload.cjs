@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('mdkitNative', {
     return () => ipcRenderer.removeListener('mdkit:changed', listener);
   },
   openWindow: (path) => ipcRenderer.invoke('mdkit:open-window', path),
+  revealFile: (path) => ipcRenderer.invoke('mdkit:reveal-file', path),
+  trashFile: (path) => ipcRenderer.invoke('mdkit:trash-file', path),
   onOpenFile: (cb) => {
     const listener = (_event, path) => cb(path);
     ipcRenderer.on('mdkit:open', listener);
