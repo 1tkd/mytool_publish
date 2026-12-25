@@ -46,7 +46,9 @@ html, body, #root { margin: 0; height: 100%; overflow: hidden; }
 .mdk-app-dialog input { width: 22rem; max-width: 100%; }
 .mdk-dialog-actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: 1rem; }
 /* 上の一般のボタンの余白が効くと、書式ボタンの絵がつぶれる。 */
-.mdk-app button.mdk-tool { padding: 0; border-color: transparent; }
+.mdk-app button.mdk-tool { border-color: transparent; }
+.mdk-app button.mdk-tool:not(.mdk-tool-text) { padding: 0; }
+.mdk-app button.mdk-tool-text { padding: 0 .5rem; }
 .mdk-app button.mdk-tool svg { flex-shrink: 0; }
 /* 本文を見ながら変えられるよう、右上に寄せて背景を暗くしない。 */
 .mdk-app-side { margin: 3.5rem 1rem auto auto; width: 30rem; max-width: calc(100vw - 2rem); padding: 1rem 1.25rem; box-shadow: 0 8px 24px #0004; }

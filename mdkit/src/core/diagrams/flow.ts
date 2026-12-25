@@ -1,5 +1,6 @@
 import { insertNode, readFlowSource, removeEdge, removeNode, setEdge, shapeKind, writeLink, writeShape, type EdgeKey, type LinkLook, type NamedShapeKind } from "../flowchart.ts";
-import { addLineAtEnd, all, astName, cutAll, freeName, indentAt, put, splice, swap, textOf } from "./text.ts";
+import { byAge, COLORS, DASHES, REGION_LOOK, regionsOf, nextGroup, setStyle, styleOf, tagAt, writeTag } from "./regions.ts";
+import { addLineAtEnd, all, astName, cutAll, freeName, indentAt, indentLines, lineEnd, lineStart, put, splice, swap, textOf } from "./text.ts";
 import type { Add, Ast, Choice, Driver, Field, Item, Reading, Result, Sheet, Span } from "./types.ts";
 
 export const shapes: (Choice & { value: Exclude<NamedShapeKind, "other"> })[] = ([
@@ -32,7 +33,7 @@ interface Group { id: string; ast: string; title: string; nodes: string[]; dir?:
 interface Model { direction: string; vertices: Vertex[]; edges: Edge[]; subgraphs?: Group[]; flows?: Group[]; globals?: string[] }
 const agentShapes: Choice[] = [["task", "作業"], ["decision", "判断"], ["input", "入力"], ["tool", "道具"], ["refdoc", "参考資料"], ["action", "実行"]].map(([value, label]) => ({ value, label }));
 const agentLinks: Choice[] = [["normal arrow", "順に進む"], ["dotted none", "参照"], ["normal cross", "失敗時"]].map(([value, label]) => ({ value, label }));
-const unescape = (text: string): string => text.replace(/<br\s*\/?>/gi, "\n").replace(/&(#\d+|quot|lt|gt|amp);/g, (_, name: string) => name.startsWith("#") ? String.fromCodePoint(Number(name.slice(1))) : ({ quot: '"', lt: "<", gt: ">", amp: "&" }[name]!));
+export const unescape = (text: string): string => text.replace(/<br\s*\/?>/gi, "\n").replace(/&(#\d+|quot|lt|gt|amp);/g, (_, name: string) => name.startsWith("#") ? String.fromCodePoint(Number(name.slice(1))) : ({ quot: '"', lt: "<", gt: ">", amp: "&" }[name]!));
 const labelText = (value: string): string => `"${value.replace(/#/g, "#35;").replace(/&/g, "#38;").replace(/"/g, "#quot;").replace(/</g, "#lt;").replace(/>/g, "#gt;")}"`;
 const shapeNames: Record<string, string> = { round: "rounded", subroutine: "subproc", cylinder: "cyl", doublecircle: "dbl-circ", "lean-right": "lean-r", "lean-left": "lean-l", trapezoid: "trap-b", "trapezoid-alt": "trap-t", flag: "odd" };
 const shapeValue = (value: string) => shapeNames[value] ?? value;
@@ -89,6 +90,16 @@ export function readFlowSheet(reading: Reading, family: FlowFamily): Sheet | nul
   for (const group of groups) for (const name of group.nodes) if (!parent.has(name)) parent.set(name, group.ast);
   for (const node of nodes) if (node.parent) parent.set(node.id, idOf(node.parent)!);
   for (const group of groups) if (group.parent) parent.set(group.id, idOf(group.parent)!);
+  // 1 つの囲みとして結んだ `subgraph` は、画面では先頭の 1 つの項目にする。
+  const isLane = (name: string) => lane && !parent.get(name);
+  const regions = agent ? [] : regionsOf(code, groupAst.filter((node) => !isLane(node.name)).map((node) => ({ name: node.name, end: node.range.end })));
+  /** 枠の後ろの、グループの名前まで含めた範囲。 */
+  const spanOf = (node: Ast): Span => ({ start: node.range.start, end: agent ? node.range.end : tagAt(code, node.range.end)?.end ?? node.range.end });
+  const partsOf = (name: string): string[] => regions.find((names) => names.includes(name)) ?? [name];
+  const mainOf = (id: string | undefined): string | undefined => { const name = id === undefined ? undefined : names.get(id); return name === undefined ? id : idOf(partsOf(name)[0]); };
+  const kindOfGroup = (name: string) => lane && !isLane(name) ? "囲み" : containerName;
+  /** 囲みを除いた、外側の入れ物。スイムレーンではレーン、フロー図では囲みの 1 つ外。 */
+  const outside = (name: string): string | undefined => { let id = parent.get(name); while (lane && id && !isLane(names.get(id)!)) id = parent.get(names.get(id)!); return id; };
   const hidden = (name: string): boolean => {
     const vertex = nodes.find((node) => node.id === name);
     if (vertex?.collapsedInto) return true;
@@ -150,9 +161,17 @@ export function readFlowSheet(reading: Reading, family: FlowFamily): Sheet | nul
   });
   const addNode = (kind: string, group?: Ast, from?: string): Result => {
     const name = freeName(used), declaration = agent ? `${name}["項目"]@{ shape: ${kind} }` : name + writeShape(kind as NamedShapeKind, "項目");
-    return { code: append(from ? `${from} --> ${declaration}` : declaration, group), select: `n:${astName(name)}`, write: true };
+    const made = append(declaration, group);
+    // 線は図の終わりに足す。途中に足すと、番号で書く `linkStyle` がずれる。
+    return { code: from ? addLineAtEnd(made, `${from} --> ${name}`) : made, select: `n:${astName(name)}`, write: true };
   };
-  const nodeAdds = (group?: Ast, from?: string): Add[] => palette.map((shape) => ({ id: shape.value, label: shape.label, ...(shape.icon ? { icon: shape.icon } : {}), run: () => addNode(shape.value, group, from) }));
+  /** 押した所の入れ物。1 つに結んだ囲みは、押したレーンの側の枠にする。無ければそのレーン。 */
+  const holder = (within: string[] = []): Ast | undefined => {
+    const found = names.get(within[0]), parts = found === undefined ? [] : partsOf(found);
+    const id = parts.length < 2 ? within[0] : idOf(parts.find((name) => within.includes(outside(name) ?? "")) ?? names.get(within[1] ?? "") ?? parts[0]);
+    return groupAst.find((group) => group.id === id);
+  };
+  const nodeAdds = (group?: Ast, from?: string): Add[] => palette.map((shape) => ({ id: shape.value, label: shape.label, ...(shape.icon ? { icon: shape.icon } : {}), run: (within) => addNode(shape.value, holder(within) ?? group, from) }));
   const groupOf = (name: string) => groupAst.find((group) => group.id === parent.get(name));
   const keyOf = (edge: Edge): EdgeKey => ({ from: edge.start, to: edge.end, nth: model.edges.slice(0, model.edges.indexOf(edge)).filter((other) => other.start === edge.start && other.end === edge.end).length });
   const selectEdge = (edge: Edge, from = edge.start, to = edge.end): string => {
@@ -160,20 +179,52 @@ export function readFlowSheet(reading: Reading, family: FlowFamily): Sheet | nul
     return `e:${astName(from)}>${astName(to)}${nth ? `#${nth + 1}` : ""}`;
   };
   const changeEdge = (edge: Edge, next: Parameters<typeof setEdge>[2]): Result => readFlowSource(code) ? { code: setEdge(code, keyOf(edge), next), select: selectEdge(edge, next.from, next.to) } : null;
-  const addGroup = (node?: Vertex, outer?: Ast): Result => {
-    const name = freeName(used, agent ? "flow" : lane ? "lane" : "group");
-    const title = agent ? "フロー" : lane ? "担当" : "囲み";
-    const text = `${agent ? "flow" : "subgraph"} ${name} ["${title}"]\n${node ? `  ${node.id}\n` : ""}end`;
-    if (node) {
-      // 先に所属した囲みが優先されるので、元の所属の文から対象だけを出す。
-      const moved = move(node, "", { name, text, outer });
-      return moved && { ...moved, select: `s:${name}`, write: true };
-    }
-    return { code: append(text, outer), select: `s:${name}`, write: true };
+  const addGroup = (outer?: Ast): Result => {
+    const inner = lane && !!outer, name = freeName(used, agent ? "flow" : inner ? "area" : lane ? "lane" : "group");
+    const made = append(`${agent ? "flow" : "subgraph"} ${name} ["${agent ? "フロー" : inner || !lane ? "囲み" : "担当"}"]\nend`, outer);
+    return { code: agent || lane && !inner ? made : setStyle(made, [name], REGION_LOOK), select: `s:${name}`, write: true };
   };
-  const move = (node: Vertex, destination: string, wrap?: { name: string; text: string; outer?: Ast }): Result => {
-    if (!wrap && destination === (parent.get(node.id) ?? "")) return { code };
-    const changes: { start: number; end: number; text: string }[] = [];
+  /** `list` を、いまの入れ物ごとに新しい囲みへ入れる。入れ物が 2 つ以上なら、枠の後ろに同じ番号を書いて 1 つの囲みにする。`into` があれば、その囲みに加える。 */
+  const wrapAll = (list: string[], into?: string): Result => {
+    const old = into ? partsOf(into) : [], tags = groupAst.flatMap((node) => tagAt(code, node.range.end)?.group ?? []), taken = [...used], sorted = new Map<string | undefined, string[]>();
+    for (const name of list) { const id = into ? outside(name) : parent.get(name); sorted.set(id, [...sorted.get(id) ?? [], name]); }
+    const made = [...sorted].map(([id, inside]) => { const name = freeName(taken, agent ? "flow" : lane ? "area" : "group"); taken.push(name); return { name, inside, outer: groupAst.find((group) => group.id === id) }; });
+    const title = into ? labelText(unescape(groups.find((group) => group.id === old[0])!.title)) : agent ? '"フロー"' : '"囲み"';
+    const parts = [...old, ...made.map((part) => part.name)], first = groupAst.find((node) => node.name === old[0]), now = first && tagAt(code, first.range.end)?.group;
+    const group = agent || parts.length < 2 ? null : now ?? nextGroup(tags);
+    const mark = group && first && !now ? [{ ...at(first.range.end), text: `\n${indentAt(code, first.range.start)}${writeTag(group)}` }] : [];
+    let next = rehome(new Set(list), (own) => made.map(({ name, inside, outer }) => ({ outer, text: `${agent ? "flow" : "subgraph"} ${name} [${title}]\n  ${indentLines(inside.map((id) => own.get(id) ?? id).join("\n"), "  ")}\nend${group ? `\n${writeTag(group)}` : ""}` })), mark);
+    if (!agent) next = setStyle(next, made.map((part) => part.name), into ? Object.fromEntries(styleOf(code, old[0])) : REGION_LOOK);
+    return { code: next, select: `s:${astName(byAge(parts)[0])}`, write: true };
+  };
+  /** 図形を囲みに加える。同じレーンに枠があればそこへ、無ければそのレーンにも枠を足して結ぶ。 */
+  const join = (node: Vertex, id: string): Result => {
+    const main = names.get(id), home = outside(node.id);
+    if (!main) return null;
+    const parts = partsOf(main), part = parts.find((name) => outside(name) === home) ?? (lane ? undefined : parts[0]);
+    if (part) return move(node, idOf(part)!);
+    const made = wrapAll([node.id], main);
+    return made && { code: made.code };
+  };
+  const move = (node: Vertex, destination: string): Result => {
+    if (destination === (parent.get(node.id) ?? "")) return { code };
+    return { code: rehome(new Set([node.id]), () => [{ outer: groupAst.find((group) => group.id === destination), text: agent && !destination ? `global\n  ${node.id}\nend` : node.id }]) };
+  };
+  /** `leaving` が居なくなると空になる枠。結んだ囲みの片方と、`all` ならスイムレーンの囲みも。 */
+  const emptied = (leaving: Set<string>, all: boolean): Ast[] => groupAst.filter((group) => {
+    const inside = [...nodes.map((node) => node.id), ...groups.map((other) => other.id)].filter((name) => parent.get(name) === group.id);
+    return inside.length > 0 && inside.every((name) => leaving.has(name)) && (partsOf(group.name).length > 1 || all && lane && !isLane(group.name));
+  });
+  const frameOf = (node: Ast): Span[] => [opening(node), { start: node.range.end - 3, end: node.range.end }, ...[agent ? null : tagAt(code, node.range.end)].filter((tag) => tag !== null), ...(node.children ?? []).filter((child) => child.type === "Direction").map((child) => child.range)];
+  /** 枠を外した後の、枠の名前で書いた見た目や線を片付ける。 */
+  const forget = (next: string, gone: string[]): string => {
+    for (const name of gone) if (readFlowSource(next)) next = removeNode(next, name);
+    return next;
+  };
+  /** 図形を今の入れ物から出して、`places` に置き直す。先に所属した入れ物が優先されるので、元の入れ物の文から対象だけを出す。`own` は、それだけを書いた文。 */
+  const rehome = (moving: Set<string>, places: (own: Map<string, string>) => { outer?: Ast; text: string }[], first: { start: number; end: number; text: string }[] = []): string => {
+    const own = new Map<string, string>();
+    const changes: { start: number; end: number; text: string }[] = [...first];
     const blocks = all(ast, "Subgraph", "Flow", "Global");
     const relocated = new Map<Ast, { chain: Ast; text: string }[]>();
     const positions = new Map<string, number>();
@@ -185,11 +236,20 @@ export function readFlowSheet(reading: Reading, family: FlowFamily): Sheet | nul
     for (const chain of chains) {
       const edges = (chain.children ?? []).filter((child) => child.type === "Edge");
       for (const edge of edges) positions.set(edge.id, chain.range.start);
-      if (!(chain.children ?? []).some((ref) => ref.type === "Node" && ref.name === node.id)) continue;
+      if (!(chain.children ?? []).some((ref) => ref.type === "Node" && moving.has(ref.name))) continue;
       const block = blocks.find((block) => block.range.start < chain.range.start && block.range.end > chain.range.end);
       if (!block) continue;
-      const others = (chain.children ?? []).filter((ref) => ref.type === "Node" && ref.name !== node.id);
-      const text = splice(textOf(code, chain.range), others.map((ref) => ({ start: ref.range.start - chain.range.start, end: ref.range.end - chain.range.start, text: ref.name })));
+      const others = (chain.children ?? []).filter((ref) => ref.type === "Node" && !moving.has(ref.name));
+      const alone = (chain.children ?? []).length === 1 ? chain.children![0].name : null;
+      // 形や文字の書き方は、図形と一緒に新しい入れ物へ移す。
+      for (const ref of chain.children ?? []) if (ref.type === "Node" && moving.has(ref.name) && textOf(code, ref.range) !== ref.name) own.set(ref.name, [own.get(ref.name), textOf(code, ref.range)].filter(Boolean).join("\n"));
+      if (alone !== null) {
+        const start = lineStart(code, chain.range.start), end = lineEnd(code, chain.range.end);
+        const whole = !code.slice(start, chain.range.start).trim() && !code.slice(chain.range.end, end).trim() && end < code.length;
+        changes.push(whole ? { start, end: end + 1, text: "" } : { ...chain.range, text: "" });
+        continue;
+      }
+      const text = splice(textOf(code, chain.range), (chain.children ?? []).filter((ref) => ref.type === "Node").map((ref) => ({ start: ref.range.start - chain.range.start, end: ref.range.end - chain.range.start, text: ref.name })));
       relocate(chain, block, text);
       for (const edge of edges) { positions.set(edge.id, block.range.end); const modelEdge = model.edges.find((other) => other.ast === edge.id); if (modelEdge?.isUserDefinedId) edgeNames.set(modelEdge.id, block); }
       changes.push({ ...chain.range, text: others.map((ref) => textOf(code, ref.range)).join(`;\n${indentAt(code, chain.range.start)}`) });
@@ -202,7 +262,7 @@ export function readFlowSheet(reading: Reading, family: FlowFamily): Sheet | nul
       relocate(chain, edgeNames.get(prop.name)!, textOf(code, chain.range));
       changes.push({ ...chain.range, text: "" });
     }
-    for (const [block, list] of relocated) changes.push({ ...at(block.range.end), text: `\n${list.sort((a, b) => a.chain.range.start - b.chain.range.start).map((entry) => entry.text).join("\n")}\n` });
+    for (const [block, list] of relocated) changes.push({ ...at(spanOf(block).end), text: `\n${list.sort((a, b) => a.chain.range.start - b.chain.range.start).map((entry) => entry.text).join("\n")}\n` });
     const order = [...model.edges].sort((a, b) => (positions.get(a.ast) ?? 0) - (positions.get(b.ast) ?? 0));
     const styles: string[] = [];
     if (edgeNames.size || order.some((edge, index) => edge !== model.edges[index])) for (const style of all(ast, "LinkStyle")) {
@@ -211,13 +271,17 @@ export function readFlowSheet(reading: Reading, family: FlowFamily): Sheet | nul
       if (numbers) text = put(text, { start: numbers[1].length, end: numbers[1].length + numbers[2].length }, numbers[2].split(",").map((value) => order.indexOf(model.edges[Number(value)])).join(","));
       styles.push(text); changes.push({ ...style.range, text: "" });
     }
-    const target = groupAst.find((group) => group.id === destination) ?? wrap?.outer;
-    const text = wrap?.text ?? (agent && !destination ? `global\n  ${node.id}\nend` : node.id);
-    if (target) changes.push({ ...at(target.range.end - 3), text: `  ${text.replace(/\n/g, `\n${indentAt(code, target.range.start)}  `)}\n${indentAt(code, target.range.start)}` });
+    const rest: string[] = [], spots = places(own), empty = emptied(moving, false).filter((group) => !spots.some((spot) => spot.outer === group));
+    for (const span of empty.flatMap(frameOf)) changes.push({ ...span, text: "" });
+    for (const { outer, text } of spots) {
+      // 名前だけを置く所には、元の書き方ごと移す。
+      const body = moving.has(text) ? own.get(text) ?? text : text;
+      if (outer) changes.push({ ...at(outer.range.end - 3), text: `  ${indentLines(body, `${indentAt(code, outer.range.start)}  `)}\n${indentAt(code, outer.range.start)}` }); else rest.push(body);
+    }
     let next = splice(code, changes);
-    if (!target) next = addLineAtEnd(next, text);
+    for (const text of rest) next = addLineAtEnd(next, text);
     if (styles.length) next = addLineAtEnd(next, styles.join("\n"), "");
-    return { code: next };
+    return empty.length ? forget(next, empty.map((group) => group.name)) : next;
   };
   const items: Item[] = [];
   for (const node of nodes) {
@@ -261,7 +325,15 @@ export function readFlowSheet(reading: Reading, family: FlowFamily): Sheet | nul
       }
       return data(node.id, "shape", shapeValue(value));
     } });
-    fields.push({ id: "parent", label: containerName, type: "select", choices: [{ value: "", label: agent ? "共有" : `${containerName}の外` }, ...groups.map((group) => ({ value: group.ast, label: unescape(group.title || group.id) }))], value: parent.get(node.id) ?? "", set: (value) => value === "" || groups.some((group) => group.ast === value) ? move(node, value) : null });
+const holders = groups.filter((group) => mainOf(group.ast) === group.ast), choice = (group: Group) => ({ value: group.ast, label: unescape(group.title || group.id) });
+    if (lane) {
+      const home = outside(node.id) ?? "", now = parent.get(node.id) ?? "", rooms = holders.filter((group) => !isLane(group.id));
+      fields.push({ id: "parent", label: "レーン", type: "select", choices: [{ value: "", label: "レーンの外" }, ...holders.filter((group) => isLane(group.id)).map(choice)], value: home, set: (value) => value === home ? { code } : value === "" || groups.some((group) => group.ast === value) ? move(node, value) : null });
+      if (rooms.length) fields.push({ id: "region", label: "囲み", type: "select", choices: [{ value: "", label: "なし" }, ...rooms.map(choice)], value: now === home ? "" : mainOf(now)!, set: (value) => value === (now === home ? "" : mainOf(now)) ? { code } : value ? join(node, value) : move(node, home) });
+    } else {
+      const now = mainOf(parent.get(node.id)) ?? "";
+      fields.push({ id: "parent", label: containerName, type: "select", choices: [{ value: "", label: agent ? "共有" : `${containerName}の外` }, ...holders.map(choice)], value: now, set: (value) => value === now ? { code } : value === "" ? move(node, "") : groups.some((group) => group.ast === value) ? join(node, value) : null });
+    }
     if (writableData && (node.metadata?.icon !== undefined || node.type?.startsWith("icon"))) fields.push(...metadataFields(node.id, node.metadata, [["icon", "記号の名前"]]), { id: "form", label: "記号の枠", type: "select", choices: ["", "square", "rounded", "circle"].map((value, index) => ({ value, label: ["なし", "四角", "角丸", "丸"][index] })), value: String(node.metadata?.form ?? ""), set: (value) => data(node.id, "form", JSON.stringify(value)) });
     if (writableData && (node.metadata?.img !== undefined || node.type === "image")) {
       fields.push(...metadataFields(node.id, node.metadata, [["img", "画像の場所"]]));
@@ -271,9 +343,13 @@ export function readFlowSheet(reading: Reading, family: FlowFamily): Sheet | nul
     if (writableData && agent && (kind === "tool" || node.metadata?.retry !== undefined)) fields.push({ id: "retry", label: "やり直す回数", type: "number", min: 0, step: 1, value: String(node.metadata?.retry ?? 0), set: (value) => /^\d+$/.test(value) ? data(node.id, "retry", value) : null });
     if (agent) fields.push(...metadataFields(node.id, node.metadata, node.connector ? [["description", "説明"], ["protocol", "通信方式"], ["endpoint", "接続先"]] : [["description", "説明"], ["instruction", "指示"], ["model", "モデル"], ["params", "入力の型"], ["returns", "戻り値の型"], ["value", "値"], ["example", "値の例"], ["connectorRef", "使う接続先"]]));
     if (!writableData && node.metadata?.label !== undefined) fields.splice(0, 1);
-    items.push({ id: node.ast, ...(hidden(node.id) ? { marks: [] } : {}), kind: node.connector ? "接続先" : agent ? agentShapes.find((choice) => choice.value === kind)?.label ?? "図形" : "図形", label: text, shape: "box", parent: parent.get(node.id), connects: true, main: fields.some((field) => field.id === "text") ? "text" : undefined, fields,
-      adds: [...nodeAdds(groupOf(node.id), node.id), { id: "group", label: `${containerName}で囲む`, run: () => addGroup(node, groupOf(node.id)) }],
-      remove: () => readFlowSource(code) ? { code: removeNode(code, node.id) } : null,
+    items.push({ id: node.ast, ...(hidden(node.id) ? { marks: [] } : {}), kind: node.connector ? "接続先" : agent ? agentShapes.find((choice) => choice.value === kind)?.label ?? "図形" : "図形", label: text, shape: "box", parent: mainOf(parent.get(node.id)), connects: true, main: fields.some((field) => field.id === "text") ? "text" : undefined, fields,
+      adds: [...nodeAdds(groupOf(node.id), node.id), { id: "group", label: `${lane ? "囲み" : containerName}で囲む`, run: () => wrapAll([node.id]) }],
+      remove() {
+        if (!readFlowSource(code)) return null;
+        const empty = emptied(new Set([node.id]), true);
+        return { code: forget(removeNode(empty.length ? cutAll(code, empty.flatMap(frameOf)) : code, node.id), empty.map((group) => group.name)) };
+      },
     });
   }
   for (const edge of model.edges) {
@@ -297,36 +373,44 @@ export function readFlowSheet(reading: Reading, family: FlowFamily): Sheet | nul
   }
   for (const group of groups) {
     const node = groupAst.find((node) => node.name === group.id);
-    if (!node) continue;
+    if (!node || mainOf(group.ast) !== group.ast) continue;
+    const names = partsOf(group.id), parts = names.map((name) => groupAst.find((node) => node.name === name)!), tied = parts.length > 1;
     const fields: Field[] = [{ id: "title", label: "題", type: "text", value: unescape(group.title), set(value) {
       if (!value.trim() || /[\r\n]/.test(value)) return null;
-      const title: Span | undefined = node.title?.range;
-      if (title && /\[\s*$/.test(code.slice(node.range.start, title.start))) return { code: put(code, title, labelText(value)) };
-      if (title) return { code: put(code, title, `${group.id} [${labelText(value)}]`) };
-      return { code: put(code, at(opening(node).end), ` [${labelText(value)}]`) };
+      return { code: splice(code, parts.map((node) => {
+        const title: Span | undefined = node.title?.range;
+        if (title && /\[\s*$/.test(code.slice(node.range.start, title.start))) return { ...title, text: labelText(value) };
+        return title ? { ...title, text: `${node.name} [${labelText(value)}]` } : { ...at(opening(node).end), text: ` [${labelText(value)}]` };
+      })) };
     } }];
+    if (!agent && !isLane(group.id)) {
+      const look = styleOf(code, group.id), dash = look.get("stroke-dasharray") ?? "", color = look.get("stroke") ?? "";
+      fields.push({ id: "dash", label: "線", type: "select", choices: withNow(DASHES, dash), value: dash, set: (value) => ({ code: setStyle(code, names, { "stroke-dasharray": value }) }) });
+      fields.push({ id: "color", label: "線の色", type: "select", choices: withNow(COLORS, color), value: color, set: (value) => ({ code: setStyle(code, names, { stroke: value }) }) });
+    }
     const direction = (node.children ?? []).find((node) => node.type === "Direction");
     const directionNow = group.dir ?? "";
-    fields.push({ id: "direction", label: "向き", type: "select", choices: [{ value: "", label: "図と同じ" }, ...directions], value: directionNow === "TB" ? "TD" : directionNow, set(value) {
+    if (!tied) fields.push({ id: "direction", label: "向き", type: "select", choices: [{ value: "", label: "図と同じ" }, ...directions], value: directionNow === "TB" ? "TD" : directionNow, set(value) {
       if (!value) return direction ? { code: cutAll(code, [direction.range]) } : { code };
       return direction ? { code: put(code, direction.range, `direction ${value}`) } : { code: append(`direction ${value}`, node) };
     } });
     if (agent) {
       fields.push(...metadataFields(group.id, group.metadata, [["description", "説明"], ["instruction", "指示"], ["model", "モデル"], ["params", "入力の型"], ["returns", "戻り値の型"]], node));
     }
-    if ([node, ...own(group.id)].every((ref) => !ref.dataRange || dataEntries(code, ref.dataRange))) fields.push({ id: "collapsed", label: "折りたたむ", type: "check", value: group.collapsed || group.metadata?.view === "collapsed" ? "true" : "", set: (value) => data(group.id, "view", value ? '"collapsed"' : '"expanded"', node) });
+    if (!tied && [node, ...own(group.id)].every((ref) => !ref.dataRange || dataEntries(code, ref.dataRange))) fields.push({ id: "collapsed", label: "折りたたむ", type: "check", value: group.collapsed || group.metadata?.view === "collapsed" ? "true" : "", set: (value) => data(group.id, "view", value ? '"collapsed"' : '"expanded"', node) });
     const siblings = groupAst.filter((other) => parent.get(other.name) === parent.get(group.id));
     const index = siblings.indexOf(node);
-    items.push({ id: group.ast, ...(hidden(group.id) ? { marks: [] } : {}), kind: containerName, label: unescape(group.title), shape: "box", parent: parent.get(group.id), connects: true, main: "title", fields,
-      adds: [...nodeAdds(node), { id: "group", label: containerName, run: () => addGroup(undefined, node) }],
+    items.push({ id: group.ast, ...(hidden(group.id) ? { marks: [] } : {}), kind: kindOfGroup(group.id), label: unescape(group.title), shape: "box", ...(tied ? {} : { parent: mainOf(parent.get(group.id)) }), connects: true, holds: true, main: "title", fields,
+      adds: [...nodeAdds(node), { id: "group", label: lane ? "囲み" : containerName, run: (within) => addGroup(holder(within) ?? node) }],
       remove() {
-        const open = opening(node), close = { start: node.range.end - 3, end: node.range.end };
-        let next = cutAll(code, [open, close, ...(node.children ?? []).filter((child) => child.type === "Direction").map((child) => child.range)]);
-        if (readFlowSource(next)) next = removeNode(next, group.id);
-        return { code: next };
+        // レーンだけを外すと、中の囲みが外に出てレーンになってしまうので、一緒に外す。
+        const inner = isLane(group.id) ? groupAst.filter((other) => other !== node && other.range.start > node.range.start && other.range.end < node.range.end) : [];
+        const gone = [...names, ...inner.map((other) => other.name as string)];
+        const next = cutAll(code, [...parts, ...inner].flatMap(frameOf));
+        return { code: forget(next, gone) };
       },
-      ...(index > 0 ? { up: () => ({ code: swap(code, siblings[index - 1].range, node.range) }) } : {}),
-      ...(index < siblings.length - 1 ? { down: () => ({ code: swap(code, node.range, siblings[index + 1].range) }) } : {}),
+      ...(index > 0 && !tied ? { up: () => ({ code: swap(code, spanOf(siblings[index - 1]), spanOf(node)) }) } : {}),
+      ...(index < siblings.length - 1 && !tied ? { down: () => ({ code: swap(code, spanOf(node), spanOf(siblings[index + 1])) }) } : {}),
     });
   }
   const direction = model.direction === "TB" ? "TD" : model.direction;
@@ -342,7 +426,7 @@ export function readFlowSheet(reading: Reading, family: FlowFamily): Sheet | nul
     if (front && title) { const start = front.index + front[0].indexOf(front[1]) + title.index + title[0].indexOf(":") + 1; return { code: put(code, { start, end: start + title[0].length - title[0].indexOf(":") - 1 }, ` ${JSON.stringify(value)}`) }; }
     return { code: front ? put(code, at(front[0].lastIndexOf("\n---")), `\ntitle: ${JSON.stringify(value)}`) : `---\ntitle: ${JSON.stringify(value)}\n---\n${code}` };
   } });
-  const adds: Add[] = [...nodeAdds(), { id: "group", label: containerName, run: () => addGroup() }];
+  const adds: Add[] = [...nodeAdds(), { id: "group", label: containerName, whole: lane, run: () => addGroup() }];
   if (!agent) adds.push({ id: "icon", label: "記号", run() { const name = freeName(used); return { code: append(`${name}@{ icon: "symbol:star", form: "square", label: "記号" }`), select: `n:${name}`, write: true }; } }, { id: "image", label: "画像", run() { const name = freeName(used); return { code: append(`${name}@{ img: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='48'%3E%3Crect width='64' height='48' fill='%23ddd'/%3E%3C/svg%3E", label: "画像", w: 80, h: 60 }`), select: `n:${name}`, write: true }; } });
   if (agent) adds.push({ id: "connector", label: "接続先", run() { const name = freeName(used, "connector"); return { code: append(`connector ${name}["接続先"]`), select: `n:${name}`, write: true }; } }, { id: "global", label: "共有の入力", run() { const name = freeName(used); return { code: append(`global\n  ${name}["共有の入力"]@{ shape: input }\nend`), select: `n:${name}`, write: true }; } });
   return { items, fields: sheetFields, adds, links: linkChoices, connect(from, to, link) {
@@ -350,7 +434,16 @@ export function readFlowSheet(reading: Reading, family: FlowFamily): Sheet | nul
     if (!a || !b) return null;
     const nth = model.edges.filter((edge) => edge.start === a && edge.end === b).length;
     return { code: append(`${a} ${writeLink(lookOf(link))} ${b}`), select: `e:${astName(a)}>${astName(b)}${nth ? `#${nth + 1}` : ""}` };
-  } };
+  }, ...(agent ? {} : {
+    memo(ids: string[], within?: string[]): Result {
+      const targets = ids.flatMap((id) => nodes.find((node) => node.ast === id)?.id ?? []);
+      if (ids.length && !targets.length) return null;
+      const name = freeName(used, "memo");
+      const made = append(`${name}@{ shape: brace, label: "メモ" }`, targets.length ? groupOf(targets[0]) : holder(within));
+      return { code: targets.length ? addLineAtEnd(made, targets.map((target) => `${target} -.- ${name}`).join("\n")) : made, select: `n:${name}`, write: true };
+    },
+    enclose(ids: string[]): Result { const list = nodes.filter((node) => ids.includes(node.ast) && !hidden(node.id)).map((node) => node.id); return list.length ? wrapAll(list) : null; },
+  }) };
 }
 
 export const flow: Driver = {

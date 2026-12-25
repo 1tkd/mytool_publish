@@ -31,6 +31,8 @@ export const lineStart = (code: string, at: number): number => code.lastIndexOf(
 export const lineEnd = (code: string, at: number): number => { const end = code.indexOf("\n", at); return end < 0 ? code.length : end; };
 export const indentAt = (code: string, at: number): string => /^[ \t]*/.exec(code.slice(lineStart(code, at)))![0];
 
+/** 改行の後ろに字下げを足す。引用符の中の改行は文字なので触らない。 */
+export const indentLines = (text: string, indent: string): string => { let open = false; return text.replace(/["\n]/g, (char) => { if (char === '"') open = !open; return char === "\n" && !open ? char + indent : char; }); };
 /** `at` のある行の後ろに行を足す。字下げは `indent` か、その行と同じ。 */
 export function addLineAfter(code: string, at: number, text: string, indent = indentAt(code, at)): string {
   const end = lineEnd(code, at);

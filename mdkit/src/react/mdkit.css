@@ -206,10 +206,22 @@
 .mdk-diagram-mark[data-mark="add"] { background: var(--mdk-add, #0969da); }
 .mdk-diagram-node > :is(rect, path) { fill: transparent; stroke: transparent; stroke-width: 2; vector-effect: non-scaling-stroke; cursor: pointer; }
 .mdk-diagram-node:hover > :is(rect, path) { stroke: color-mix(in srgb, var(--ring, #0969da) 45%, transparent); }
-.mdk-diagram-node:is([data-on], [data-target]) > :is(rect, path) { stroke: var(--ring, #0969da); fill: color-mix(in srgb, var(--ring, #0969da) 10%, transparent); }
+.mdk-diagram-node[data-target] > :is(rect, path) { stroke: var(--ring, #0969da); fill: color-mix(in srgb, var(--ring, #0969da) 10%, transparent); }
+.mdk-diagram { --pick: var(--mdk-pick, #f76707); }
+.mdk-diagram-node[data-on] > :is(rect, path) { stroke: var(--pick); stroke-width: 3; fill: color-mix(in srgb, var(--pick) 20%, transparent); }
+.mdk-diagram-node[data-on][data-holder] > :is(rect, path) { fill: color-mix(in srgb, var(--pick) 7%, transparent); }
+.mdk-diagram-layer[data-making], .mdk-diagram-layer[data-making] .mdk-diagram-node[data-holder] > * { cursor: copy; }
+.mdk-diagram-ports { opacity: .55; }
+.mdk-diagram-ports:is([data-on], :hover) { opacity: 1; }
+.mdk-diagram-frame { fill: color-mix(in srgb, var(--pick) 8%, transparent); stroke: var(--pick); stroke-dasharray: 5 4; pointer-events: none; }
+/* 縦に長い図を編集していても、道具が画面の外へ出ないように。 */
+.mdk-diagram-head { position: sticky; top: 0; z-index: 3; }
+.mdk-diagram-modes { border-left: 0; }
+.mdk-diagram-bar .mdk-tool-text { flex-shrink: 0; min-width: max-content; padding-inline: .5rem; }
+.mdk-diagram-bar .mdk-tool-text svg { width: 1.05rem; height: 1.05rem; }
 .mdk-diagram-edge > path { fill: none; stroke: transparent; pointer-events: stroke; cursor: pointer; }
 .mdk-diagram-edge:hover > path { stroke: color-mix(in srgb, var(--ring, #0969da) 22%, transparent); }
-.mdk-diagram-edge[data-on] > path { stroke: color-mix(in srgb, var(--ring, #0969da) 38%, transparent); }
+.mdk-diagram-edge[data-on] > path { stroke: color-mix(in srgb, var(--pick) 55%, transparent); }
 .mdk-diagram-grip { fill: transparent; cursor: pointer; }
 .mdk-diagram-port { fill: var(--background, #fff); stroke: var(--ring, #0969da); stroke-width: 2; vector-effect: non-scaling-stroke; cursor: crosshair; }
 .mdk-diagram-port:hover { fill: var(--ring, #0969da); }

@@ -8,7 +8,7 @@ export async function parse(code) {
   const { parse: result } = await mermaid.prepare(code);
   return { code, ast: result.ast, model: result.model, symbols: result.symbols ?? [] };
 }
-const comments = (code) => code.match(/%%(?!\{).*/g) ?? [];
+const comments = (code) => code.match(/%%(?!\{|\s*mdkit_extension).*/g) ?? [];
 export const get = (sheet, id) => sheet.items.find((item) => item.id === id);
 const bag = (sheet) => sheet.items.map((item) => `${item.kind} ${item.label}`).sort();
 /** `code` の中で `id` の項目に `field` を入れた結果。個々の試験で使う。 */

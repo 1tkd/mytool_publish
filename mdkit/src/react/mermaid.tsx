@@ -4,6 +4,7 @@ import { ContextMenu, type MenuState } from "./ContextMenu.tsx";
 import { measureFigure, type Figure } from "./diagramFigure.ts";
 import { exportDiagram, type SaveFile } from "./diagramExport.ts";
 import { DiagramMarks, NoteLine, useDiagramChanges } from "./DiagramMarks.tsx";
+import { drawWithNotes, type Measure } from "../core/diagrams/noteDraw.ts";
 import { loadMermaid, useSheet } from "./diagramSheet.ts";
 
 let blocked: boolean | null = null;
@@ -55,10 +56,19 @@ function fitSvg(svg: string): { svg: string; width: number; height: number } {
   return { svg: new XMLSerializer().serializeToString(root), width, height };
 }
 
+let pen: CanvasRenderingContext2D | null = null;
+/** 図と同じ書体で測った文字の幅。 */
+const measureText: Measure = (text, size) => {
+  pen ??= document.createElement("canvas").getContext("2d")!;
+  pen.font = `${size}px Arimo, Arial, "Liberation Sans", Helvetica, sans-serif`;
+  return pen.measureText(text).width;
+};
+
 /** 図を、それだけで開ける 1 つの SVG にする。 */
 export const drawSvg = (code: string, dark: boolean): Promise<{ svg: string; width: number; height: number }> => enqueue(async () => {
   const mermaid = await loadMermaid();
-  return fitSvg((await mermaid.render(`mdkit-mermaid-${++seq}`, code, { config: { theme: dark ? "dark" : "default" } })).svg);
+  const id = `mdkit-mermaid-${++seq}`;
+  return fitSvg(await drawWithNotes(mermaid, id, code, dark, measureText) ?? (await mermaid.render(id, code, { config: { theme: dark ? "dark" : "default" } })).svg);
 });
 
 const isDark = () => document.documentElement.classList.contains("dark");

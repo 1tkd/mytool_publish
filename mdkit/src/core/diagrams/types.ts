@@ -38,7 +38,7 @@ export interface Field {
   set(value: string): Result;
 }
 /** 押すと足す物。 */
-export interface Add { id: string; label: string; icon?: string; run(): Result }
+export interface Add { id: string; label: string; icon?: string; /** 置く場所を選ばない物（レーンなど）。道具から直に足す */ whole?: boolean; /** `within` は、押した所を含む入れ物の `id`（内側から順） */ run(within?: string[]): Result }
 
 export interface Item {
   /** `data-ast` と同じ `id`。同じ物が 2 回以上出てくるときは最初の物。 */
@@ -71,6 +71,8 @@ export interface Item {
   attach?(end: "from" | "to", target: string): Result;
   /** この項目から線を引ける（`Sheet.connect` を使う）。 */
   connects?: boolean;
+  /** 中に物を置ける入れ物。空でも、押した所に物を足せる。 */
+  holds?: boolean;
 }
 export interface Sheet {
   items: Item[];
@@ -80,6 +82,10 @@ export interface Sheet {
   /** 引く線の種類。先頭が既定。 */
   links?: Choice[];
   connect?(from: string, to: string, link: string): Result;
+  /** `ids` の物に付けたメモを足す。`ids` が空なら、`within`（`Add.run` と同じ）の中に置くだけ。 */
+  memo?(ids: string[], within?: string[]): Result;
+  /** `ids` の物を 1 つの枠で囲む。 */
+  enclose?(ids: string[]): Result;
 }
 export interface Driver {
   id: string;

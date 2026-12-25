@@ -70,7 +70,9 @@ export function measureFigure(svg: string): Figure {
       const boxes = list.map(boxOf).filter((box) => box.width || box.height);
       if (!boxes.length) continue;
       const label = labelOf.get(mark), labelBox = label && boxOf(label);
-      const middle = labelBox?.width ? centerOf(labelBox) : half ?? centerOf(boxes[0]);
+      // 閉じた形（ひし形など）の道のりの半分は、ふちの上になる。
+      const closed = line && Math.hypot(line.start.x - line.end.x, line.start.y - line.end.y) < 1;
+      const middle = labelBox?.width ? centerOf(labelBox) : (closed ? null : half) ?? centerOf(boxes[0]);
       places.set(mark, { boxes, areas: [], line, middle });
     }
     for (const { data, made } of extras) {
