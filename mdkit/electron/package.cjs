@@ -24,6 +24,8 @@ async function cachedZip(dir, name) {
   const electronZipDir = cache ? await cachedZip(cache, `electron-v${electronVersion}-win32-x64.zip`) : undefined;
   if (!electronZipDir) throw new Error('Electron の zip がキャッシュにありません。接続できる PC で electron の同じ版を準備し、%LOCALAPPDATA%/electron/Cache を写してください');
   const results = await packager({ dir: __dirname, name: 'mdkit', platform: 'win32', arch: 'x64',
+    // 一時フォルダの低整合性ラベルを引き継がないよう、out 配下で展開・作成する。
+    tmpdir: false,
     electronVersion, electronZipDir, out: path.join(__dirname, 'out'), overwrite: true, prune: true, asar: true,
     ignore: [/^\/out(?:\/|$)/, /^\/node_modules(?:\/|$)/, /^\/make-zip\.ps1$/, /^\/package\.cjs$/] });
   for (const result of results) console.log(`作成しました: ${result}`);
