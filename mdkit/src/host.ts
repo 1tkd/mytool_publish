@@ -13,6 +13,8 @@ export interface MdHost {
   resolve(rel: string): Promise<MdTarget | null>;
   imageUrl(target: MdTarget & { type: "file" }): string;
   open(target: MdTarget, hash: string | null): void;
+  openLinkedWindow?(path: string | null, hash: string | null): Promise<void>;
+  revealDocument?(): Promise<void>;
   openExternal(url: string): Promise<void>;
   notify(text: string, url?: string): void;
   diagrams: boolean;

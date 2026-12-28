@@ -15,7 +15,7 @@ export interface AppHost extends MdHost {
   openFileDialog(): Promise<AppDocument | null>;
   openFolderDialog(): Promise<boolean>;
   /** 覚えたパスのフォルダを開く。パスを扱える殻だけが用意する。 */
-  openFolder?(path: string): Promise<void>;
+  openFolder?(path: string, current?: () => boolean): Promise<void>;
   list(folder: string): Promise<TreeEntry[]>;
   read(id: string): Promise<AppDocument>;
   /** 開いているファイルが外で書き換えられたら呼ぶ。返した物で止める。 */
@@ -26,7 +26,7 @@ export interface AppHost extends MdHost {
   newDocument(name: string): Promise<AppDocument>;
   dispose(): void;
 }
-export const documentName = (name: string) => /\.(?:md|markdown|textile|diff|patch)$/i.test(name);
+export const documentName = (name: string) => /\.(?:md|markdown|txt|textile|diff|patch)$/i.test(name);
 export const diffName = (name: string) => /\.(?:diff|patch)$/i.test(name);
 export const imageName = (name: string) => /\.(?:png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(name);
 export function target(entry: TreeEntry): MdTarget {

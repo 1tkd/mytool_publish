@@ -26,7 +26,7 @@ function inputFiles(folder: boolean): Promise<File[]> {
     const input = document.createElement("input");
     input.type = "file";
     if (folder) { input.setAttribute("webkitdirectory", ""); input.multiple = true; }
-    else input.accept = ".md,.markdown,.textile,.diff,.patch";
+    else input.accept = ".md,.markdown,.txt,.textile,.diff,.patch";
     input.hidden = true;
     input.onchange = () => { const files = Array.from(input.files ?? []); input.remove(); resolve(files); };
     input.addEventListener("cancel", () => { input.remove(); resolve([]); }, { once: true });
@@ -111,7 +111,7 @@ export function browserHost(events: AppEvents): AppHost {
     async openFileDialog() {
       if (!fallback && pickers.showOpenFilePicker) {
         try {
-          const [handle] = await pickers.showOpenFilePicker({ multiple: false, types: [{ description: "文書", accept: { "text/plain": [".md", ".markdown", ".textile", ".diff", ".patch"] } }] });
+          const [handle] = await pickers.showOpenFilePicker({ multiple: false, types: [{ description: "文書", accept: { "text/plain": [".md", ".markdown", ".txt", ".textile", ".diff", ".patch"] } }] });
           if (!handle) return null;
           reset(); handles.set(handle.name, handle);
           events.notify("フォルダを開くと相対のリンクと画像をたどれます");

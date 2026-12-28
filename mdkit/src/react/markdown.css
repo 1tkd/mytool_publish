@@ -162,6 +162,13 @@
 .md-body .mdk-table {
   overflow-x: auto;
 }
+.md-body .mdk-table > table > :is(thead, tr[data-is-header]) {
+  position: relative;
+  z-index: 2;
+  transform: translateY(var(--mdk-header-offset, 0px));
+  background: var(--muted, #f1f3f5);
+  box-shadow: 0 -1px var(--muted, #f1f3f5), 0 1px var(--border, #d8dee4);
+}
 .md-body table {
   border-collapse: collapse;
   font-size: 0.94em;

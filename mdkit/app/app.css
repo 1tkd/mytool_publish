@@ -16,10 +16,39 @@ html, body, #root { margin: 0; height: 100%; overflow: hidden; }
 .mdk-menubar { display: flex; }
 .mdk-app .mdk-menubar button { border-color: transparent; }
 .mdk-app .mdk-menubar button[aria-expanded=true] { background: var(--accent); }
-.mdk-app-side-column { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--muted); }
-.mdk-app-side-column .mdk-app-tree { flex: 1; min-height: 4rem; }
-.mdk-divider-row { flex: 0 0 6px; border-inline: 0; border-block: 1px solid var(--border); cursor: row-resize; }
-.mdk-app-panel { flex-shrink: 0; max-height: 70%; overflow: auto; }
+.mdk-drawer { position: relative; display: flex; flex: none; flex-direction: column; max-width: 32vw; background: var(--muted); overflow-y: auto; }
+.mdk-drawer[data-drawer=left] { padding-right: 6px; }
+.mdk-drawer[data-drawer=right] { padding-left: 6px; }
+.mdk-drawer .mdk-divider-row { flex: 0 0 6px; border-inline: 0; border-block: 1px solid var(--border); cursor: row-resize; }
+.mdk-drawer-resize { position: absolute; inset-block: 0; width: 6px; }
+[data-drawer=left] .mdk-drawer-resize { right: 0; }
+[data-drawer=right] .mdk-drawer-resize { left: 0; }
+.mdk-drawer .mdk-divider:hover { background: var(--ring); }
+.mdk-drawer [data-panel] { display: flex; flex-direction: column; flex-basis: 0; min-height: 65px; }
+.mdk-panel-content { overflow: auto; flex: 1; }
+.mdk-drawer .mdk-tree-tools { min-height: 34px; padding: 2px 6px; }
+.mdk-app .mdk-tree-tools .mdk-grip { flex: 1; cursor: grab; touch-action: none; white-space: nowrap; font-weight: 600; color: var(--foreground); }
+.mdk-grip:active { cursor: grabbing; }
+.mdk-drawer.preview { position: absolute; inset-block: 0; z-index: 11; }
+.mdk-drawer.preview[data-drawer=right] { right: 0; }
+.mdk-drawer.preview p { margin: auto; color: var(--muted-foreground); }
+.mdk-drawer.dropping { outline: 2px dashed var(--ring); outline-offset: -3px; background: var(--accent); }
+.mdk-drawer .before { box-shadow: inset 0 4px var(--ring); }
+.mdk-drop-end { position: absolute; bottom: 0; left: 0; right: 0; height: 4px; background: var(--ring); }
+.mdk-drag-label { position: fixed; z-index: 12; pointer-events: none; background: var(--background); padding: .35rem .8rem; border: 1px solid var(--ring); border-radius: 5px; box-shadow: 0 3px 10px #0002; }
+.mdk-app button.mdk-edge { position: absolute; top: 50%; transform: translateY(-50%); width: 25px; height: 48px; padding: 0; z-index: 10; display: grid; place-items: center; opacity: 0; pointer-events: none; transition: opacity .12s; background: #65d7ff; border-color: #119bd2; color: #063951; box-shadow: 0 2px 9px #005c8b59; }
+.mdk-app button.mdk-edge:is(:hover,:focus-visible) { background: #9ceaff; border-color: #007aaa; }
+.mdk-edge svg { stroke-width: 2.8; }
+.mdk-app .mdk-edge.left { left: 0; border-radius: 0 24px 24px 0; }
+.mdk-app .mdk-edge.right { right: 0; border-radius: 24px 0 0 24px; }
+.mdk-app .mdk-edge:is(.active,:focus-visible) { opacity: 1; pointer-events: auto; }
+.mdk-outline { padding-block: .35rem; }
+.mdk-app .mdk-outline button { display: block; background: transparent; border: 0; border-radius: 0; width: 100%; font-size: .9rem; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mdk-outline button[data-level="1"], .mdk-outline button[data-kind="table"] { font-weight: 600; }
+.mdk-outline button :is(svg, span) { vertical-align: middle; margin-right: .4rem; color: var(--muted-foreground); }
+.mdk-app .mdk-tree-tools button[aria-pressed] { font-weight: 600; border: 1px solid var(--border); padding: .12rem .45rem; white-space: nowrap; }
+.mdk-app .mdk-tree-tools button[aria-pressed=true] { color: #053852; background: #85ddff; border-color: #119bd2; }
+.mdk-panel-content p { margin: .6rem 1rem; font-size: .88rem; color: var(--muted-foreground); }
 .mdk-view-panel { padding: .5rem .75rem; font-size: .85rem; }
 .mdk-view-panel h2 { margin: .4rem 0 .25rem; color: var(--muted-foreground); font-size: .8rem; font-weight: 600; }
 .mdk-view-panel .mdk-changes-toggle { margin-block: .35rem; }
@@ -33,8 +62,8 @@ html, body, #root { margin: 0; height: 100%; overflow: hidden; }
 .mdk-app .mdk-view-panel .mdk-setting button { padding: 0 .4rem; font-size: .75rem; }
 .mdk-app-notice { display: flex; align-items: center; gap: .5rem; padding: .4rem .75rem; background: var(--muted); border-bottom: 1px solid var(--border); white-space: pre-wrap; font-size: .85rem; }
 .mdk-app-notice span { flex: 1; }
-.mdk-app-body { display: grid; flex: 1; min-height: 0; }
-.mdk-app-main { display: flex; min-width: 0; min-height: 0; flex-direction: column; }
+.mdk-app-body { position: relative; display: flex; flex: 1; min-height: 0; }
+.mdk-app-main { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; }
 .mdk-app-document:not([hidden]), .mdk-folder-search:not([hidden]) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .mdk-folder-search form, .mdk-folder-search label { display: flex; align-items: center; gap: .6rem; }
 .mdk-folder-search form { padding: .8rem 1rem; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
@@ -59,7 +88,7 @@ html, body, #root { margin: 0; height: 100%; overflow: hidden; }
 .mdk-app-dialog::backdrop { background: #0007; }
 .mdk-app-dialog h2 { margin-top: 0; font-size: 1.1rem; }
 .mdk-app-dialog input { width: 22rem; max-width: 100%; }
-.mdk-dialog-actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: 1rem; }
+.mdk-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; margin-top: 1rem; }
 /* 上の一般のボタンの余白が効くと、書式ボタンの絵がつぶれる。 */
 .mdk-app button.mdk-tool { border-color: transparent; }
 .mdk-app button.mdk-tool:not(.mdk-tool-text) { padding: 0; }

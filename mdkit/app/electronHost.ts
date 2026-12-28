@@ -26,7 +26,7 @@ export function electronHost(api: MdkitNative, events: AppEvents): AppHost {
     async openExternal(url) { if (!/^https?:\/\//i.test(url)) throw new Error("http / https だけ開けます"); await api.openExternal(url); },
     async openFileDialog() { const path = await api.openFileDialog(); if (!path) return null; const loaded = await host.read(path); folderRoot(parentPath(path)); return loaded; },
     async openFolderDialog() { const folder = await api.openFolderDialog(); if (!folder) return false; folderRoot(folder); return true; },
-    async openFolder(path) { await api.listDir(path); folderRoot(path); },
+    async openFolder(path, current) { await api.listDir(path); if (!current || current()) folderRoot(path); },
     async list(folder): Promise<TreeEntry[]> { return (await api.listDir(folder)).map((entry) => ({ ...entry, id: joinPath(folder, entry.name) })); },
     async read(path) { const loaded = await readDocument(path, basename(path), new Uint8Array(await api.readFile(path))); if (!host.root) folderRoot(parentPath(path)); return loaded; },
     watch(path, changed) {
@@ -35,6 +35,14 @@ export function electronHost(api: MdkitNative, events: AppEvents): AppHost {
       return () => { stop(); void api.watchFile(null).catch(() => {}); };
     },
     openWindow: (path) => api.openWindow(path),
+    async openLinkedWindow(path, hash) {
+      if (!doc) throw new Error("文書が開かれていません");
+      if (path === null) return api.openWindow(doc.id, hash);
+      const linked = await host.resolve(path);
+      if (linked?.type !== "file" || !linked.markdown) throw new Error("文書が見つかりません");
+      return api.openWindow(linked.id, hash);
+    },
+    async revealDocument() { if (doc) await api.revealFile(doc.id); },
     setDocument(next) { generation++; doc = next; images.clear(); void api.allowImage(null); },
     async resolve(rel) {
       if (!doc) return null;

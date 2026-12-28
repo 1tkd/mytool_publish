@@ -52,6 +52,7 @@ function MdLink({ node: _node, href, title, children, ...rest }: ComponentProps<
     <a
       {...rest}
       role="link"
+      data-mdk-href={href}
       tabIndex={0}
       title={title ? `${title}\n${dest}` : dest}
       onClick={(e) => {

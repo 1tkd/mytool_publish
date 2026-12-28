@@ -16,6 +16,19 @@ export function Dialog({ title, children, foot, onClose, onSubmit, className = "
     </form></dialog>;
 }
 
+export function TableSizeDialog({ onClose, onInsert }: { onClose(): void; onInsert(row: number, col: number): void }) {
+  const [rows, setRows] = useState("3");
+  const [cols, setCols] = useState("3");
+  const row = Number(rows), col = Number(cols);
+  const valid = [row, col].every((n) => Number.isInteger(n) && n >= 1) && row * col <= 10000;
+  return <Dialog title="表を挿入" onClose={onClose} onSubmit={() => { if (valid) onInsert(row, col); }}
+    foot={<><button type="button" onClick={onClose}>キャンセル</button><button type="submit" disabled={!valid}>挿入</button></>}>
+    <label>行数（見出し行を含む）<input data-focus type="number" min="1" required value={rows} onFocus={(e) => e.target.select()} onChange={(e) => setRows(e.target.value)} /></label>
+    <label>列数<input type="number" min="1" required value={cols} onFocus={(e) => e.target.select()} onChange={(e) => setCols(e.target.value)} /></label>
+    {!valid && <p role="alert">行数・列数は 1 以上の整数で、合計 10,000 セル以内にしてください。</p>}
+  </Dialog>;
+}
+
 const YES = /^(済|済み|完了|対応済|対応済み|ok|yes|true|on|x|1|はい|有|あり|○|◯|✓|✔|☑)$/i;
 /** 今入っている値から、オン・オフの値を当てる。 */
 export function guessCheck(values: string[]): { on: string; off: string } {

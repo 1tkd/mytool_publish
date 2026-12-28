@@ -12,7 +12,7 @@ import { changeStarts, compareWith, sourceChanges } from "./sourceChanges.ts";
 import "./mdkit.css";
 
 /** 位置の数え方は position.ts と同じ。 */
-export interface SourceEditorHandle { top(): number; reveal(line: number, hit?: { column: number; match: string }): void; /** 前（-1）・次（1）の変更へ */ step(direction: -1 | 1): boolean; finder: Finder; focus(): void }
+export interface SourceEditorHandle { top(): number; reveal(line: number, hit?: { column: number; match: string }, alignRow?: boolean): void; /** 前（-1）・次（1）の変更へ */ step(direction: -1 | 1): boolean; finder: Finder; focus(): void }
 interface Props {
   value: string;
   onChange(value: string): void;
@@ -68,7 +68,7 @@ export function SourceEditor(props: Props) {
       const block = view.lineBlockAtHeight(view.scrollDOM.scrollTop);
       return view.state.doc.lineAt(block.from).number + Math.max(0, Math.min(0.999, (view.scrollDOM.scrollTop - block.top) / block.height));
     },
-    reveal(line, hit) {
+    reveal(line, hit, alignRow) {
       const view = editor.current;
       if (!view) return;
       const target = view.state.doc.line(Math.max(1, Math.min(view.state.doc.lines, Math.floor(line))));
@@ -81,6 +81,18 @@ export function SourceEditor(props: Props) {
       // 画面に無い行の高さは推測なので、px ではなく文字の位置で頼む。折り返した長い行は、行の中の割合で近い文字へ。
       const at = target.from + Math.floor((line - Math.floor(line)) * target.length);
       view.dispatch({ effects: EditorView.scrollIntoView(at, { y: "start", yMargin: 0 }) });
+      if (alignRow) {
+        // 長い表では未描画の行の折り返しで高さが変わる。測定後に再度合わせ、
+        // ソース側が末尾でスクロールできないときも本文側を指定行へ移動する。
+        const doc = view.state.doc;
+        requestAnimationFrame(() => {
+          if (editor.current !== view || view.state.doc !== doc) return;
+          view.scrollDOM.scrollTop = view.lineBlockAt(target.from).top + view.documentPadding.top;
+          requestAnimationFrame(() => {
+            if (editor.current === view && view.state.doc === doc) current.current.onTopLine?.(target.number);
+          });
+        });
+      }
     },
     step(direction) {
       const view = editor.current;

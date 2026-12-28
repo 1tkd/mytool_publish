@@ -9,6 +9,10 @@ export function availableName(name: string, existing: Iterable<string>): string 
   return candidate;
 }
 
+export function documentFileName(name: string): string {
+  return !validName(name) || name.includes(".") ? name : name + ".md";
+}
+
 export function validName(name: string): boolean {
   return !!name && name !== "." && name !== ".." && !/[<>:"/\\|?*\u0000-\u001f]/.test(name)
     && !/[. ]$/.test(name) && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name);

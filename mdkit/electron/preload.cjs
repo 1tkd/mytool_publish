@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('mdkitNative', {
   setZoom: (factor) => { if (Number.isFinite(factor)) webFrame.setZoomFactor(Math.max(0.5, Math.min(3, factor))); },
   setTheme: (source) => ipcRenderer.invoke('mdkit:theme', source),
   paste: () => ipcRenderer.invoke('mdkit:paste'),
+  rememberLocation: (folder, file) => ipcRenderer.invoke('mdkit:remember-location', folder, file),
   initialFile: () => ipcRenderer.invoke('mdkit:initial'),
   allowImage: (path) => ipcRenderer.invoke('mdkit:image', path),
   watchFile: (path) => ipcRenderer.invoke('mdkit:watch', path),
@@ -19,7 +20,8 @@ contextBridge.exposeInMainWorld('mdkitNative', {
     ipcRenderer.on('mdkit:changed', listener);
     return () => ipcRenderer.removeListener('mdkit:changed', listener);
   },
-  openWindow: (path) => ipcRenderer.invoke('mdkit:open-window', path),
+  saveCopy: (path, bytes) => ipcRenderer.invoke('mdkit:save-copy', path, bytes),
+  openWindow: (path, hash) => ipcRenderer.invoke('mdkit:open-window', path, hash),
   revealFile: (path) => ipcRenderer.invoke('mdkit:reveal-file', path),
   trashFile: (path) => ipcRenderer.invoke('mdkit:trash-file', path),
   onOpenFile: (cb) => {

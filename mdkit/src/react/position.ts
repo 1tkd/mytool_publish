@@ -5,6 +5,8 @@ import { isExtension } from "../core/tableExtension.ts";
  * 読んでいる位置を「元の本文の何行目か」（小数つき）で表す。高さは表示・直接編集・ソースで違うので、
  * px のまま渡すと別の所へ飛ぶ。
  */
+/** 直接編集の DOM には行番号がないため、リスト項目・表の行の文書内の順番を使う。 */
+export interface OutlineTarget { kind: "item" | "table" | "row"; index: number }
 export interface Block { line: number; lines: number }
 export interface Span extends Block { top: number; bottom: number }
 

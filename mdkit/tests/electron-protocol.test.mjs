@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { lastWindow } from "../electron/lastWindow.cjs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -8,7 +10,32 @@ import { EventEmitter } from "node:events";
 import { runInNewContext } from "node:vm";
 import native from "../electron/files.cjs";
 
-test("Electron の殻は窓を隔離し、dist の外と未登録の画像を配らない", async () => {
+async function profile(t) {
+  const dir = await mkdtemp(path.join(tmpdir(), "mdkit-window-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test("復元用ファイルが空・破損・相対パスでも起動し、パスだけを記録する", async (t) => {
+  const userData = await profile(t);
+  const saved = path.join(userData, "last-window.json");
+  const store = () => lastWindow(userData, (name) => typeof name === "string" && name.endsWith(".md"));
+  assert.equal(store().read(), null);
+  for (const text of ["", "{", "null", '{"folder":"relative","file":null}']) {
+    await writeFile(saved, text);
+    assert.equal(store().read(), null);
+  }
+  const current = store();
+  current.save(current.location(userData, path.join(userData, "unrelated.exe")));
+  assert.deepEqual(store().read(), { folder: userData, file: null });
+  const file = path.join(userData, "サブ", "文書.md");
+  current.save(current.location(userData, file));
+  assert.deepEqual(JSON.parse(await readFile(saved, "utf8")), { folder: userData, file });
+  assert.deepEqual(store().read(), { folder: userData, file });
+});
+
+test("Electron の殻は窓を隔離し、dist の外と未登録の画像を配らない", async (t) => {
+  const userData = await profile(t);
   const main = new URL("../electron/main.cjs", import.meta.url);
   const dirname = path.dirname(fileURLToPath(main));
   const dist = path.resolve(dirname, "../dist");
@@ -36,7 +63,7 @@ test("Electron の殻は窓を隔離し、dist の外と未登録の画像を配
     async loadURL(url) { this.url = url; }
   }
   const app = new EventEmitter();
-  Object.assign(app, { isPackaged: false, isReady: () => true, requestSingleInstanceLock: () => true,
+  Object.assign(app, { getPath: (name) => { assert.equal(name, "userData"); return userData; }, isPackaged: false, isReady: () => true, requestSingleInstanceLock: () => true,
     whenReady: () => ({ then: (run) => { startup = Promise.resolve().then(run); return startup; } }),
     quit() {}, exit() { throw new Error("起動に失敗"); } });
   const mockFs = {
@@ -91,7 +118,7 @@ test("Electron の殻は窓を隔離し、dist の外と未登録の画像を配
   const file = path.resolve(dirname, "資料.md");
   const revealed = [], trashed = [];
   let responseId = 0, ino = 1;
-  mockFs.lstat = async (name) => ({ ino, isFile: () => name === file });
+  mockFs.lstat = async (name) => ({ ino, isFile: () => name === file, isDirectory: () => name === dirname });
   electron.shell.showItemInFolder = (name) => revealed.push(name);
   electron.shell.trashItem = async (name) => trashed.push(name);
   electron.dialog.showMessageBox = async (owner, options) => {
@@ -105,7 +132,9 @@ test("Electron の殻は窓を隔離し、dist の外と未登録の画像を配
     await assert.rejects(ipc.get("mdkit:trash-file")(event, bad));
   }
   await ipc.get("mdkit:reveal-file")(event, file);
-  assert.deepEqual(revealed, [file]);
+  await ipc.get("mdkit:reveal-file")(event, dirname);
+  await assert.rejects(ipc.get("mdkit:trash-file")(event, dirname));
+  assert.deepEqual(revealed, [file, dirname]);
   assert.equal(await ipc.get("mdkit:trash-file")(event, file), "cancel");
   responseId = 2;
   assert.equal(await ipc.get("mdkit:trash-file")(event, file), "busy");
@@ -132,6 +161,24 @@ test("Electron の殻は窓を隔離し、dist の外と未登録の画像を配
   // もう 1 度の起動: ファイルは最後に使った窓へ、ファイルなしなら新しい窓。
   opened[0].focus(); app.emit("second-instance", null, [file]); assert.deepEqual(opened[0].sent, [["mdkit:open", file]]);
   app.emit("second-instance", null, []); assert.equal(opened.length, 3);
+  const third = { sender: opened[2].webContents, senderFrame: opened[2].webContents.mainFrame };
+  const remember = ipc.get("mdkit:remember-location");
+  const read = async () => JSON.parse(await readFile(path.join(userData, "last-window.json"), "utf8"));
+  await assert.rejects(remember(event, "not-absolute", file));
+  await remember(event, dirname, file);
+  assert.deepEqual(await read(), { folder: dirname, file }); // closed が来なくても残る
+  await remember(second, dist, path.join(dist, "sub.md"));
   opened[1].emit("closed"); assert.equal(watched.size, 0); assert.equal((await image(new Request(other))).status, 404);
   await assert.rejects(ipc.get("mdkit:initial")(second));
+  assert.deepEqual(await read(), { folder: dirname, file }); // サブの終了は無視
+  await remember(third, dist, null);
+  assert.deepEqual(await read(), { folder: dist, file: null });
+  opened[2].emit("closed");
+  opened[0].emit("closed");
+  assert.deepEqual(await read(), { folder: dirname, file }); // 最後に閉じたメインが優先
+  for (const i of [3, 4]) {
+    app.emit("second-instance", null, []);
+    const sender = opened[i].webContents;
+    assert.deepEqual(await ipc.get("mdkit:initial")({ sender, senderFrame: sender.mainFrame }), { folder: dirname, file });
+  }
 });

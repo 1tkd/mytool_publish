@@ -6,7 +6,8 @@ import { clearDraft, draftSaveText, resumeDraft, setDraft, type MdDraft } from "
 import { MarkdownView } from "./MarkdownView.tsx";
 import { SourceEditor, type SourceEditorHandle } from "./SourceEditor.tsx";
 import { RichEditor, type RichEditorHandle } from "./RichEditor.tsx";
-import { blockLines, markedSpans, readTop, showLine, stepChange } from "./position.ts";
+import { pinTableHeaders, scrollToAnchor } from "./tableHeader.ts";
+import { blockLines, markedSpans, readTop, showLine, stepChange, type OutlineTarget } from "./position.ts";
 import { ConvertDialog } from "./ConvertDialog.tsx";
 import { countChanges, diffTexts } from "../core/diff.ts";
 import { convert, type Format } from "../core/formats/index.ts";
@@ -34,10 +35,11 @@ export interface MdWorkspaceHandle {
   openConvert(): void;
   /** 読んでいる位置（元の本文の行、小数つき）。モードが変わっても同じ所を指す。 */
   position(): number;
-  reveal(line: number, hit?: { column: number; match: string }): void;
+  reveal(line: number, hit?: { column: number; match: string }, target?: OutlineTarget): void;
   /** 本文が出てから行う。直接編集は少し遅れてできる。 */
   whenReady(run: () => void): void;
   openFind(replace: boolean): void;
+  flush?(): void;
   save(): void;
   /** 表示のしかたを替えて、本文にフォーカスを移す。 */
   switchTo(mode: MdMode): void;
@@ -58,6 +60,7 @@ interface Props {
   host: MdHost;
   mode: MdMode;
   onModeChange(mode: MdMode): void;
+  onOutlineChange?(text: string): void;
   onDirtyChange?(dirty: boolean): void;
   onReload?(): Promise<{ text: string; base: MdSaveBase }>;
   onHash(hash: string): boolean;
@@ -89,6 +92,9 @@ export function MdWorkspace(props: Props) {
   const [discarding, setDiscarding] = useState(false);
   const localScroll = useRef<HTMLDivElement>(null);
   const scroller = props.scrollerRef ?? localScroll;
+  useLayoutEffect(() => {
+    if (scroller.current) return pinTableHeaders(scroller.current);
+  }, [scroller, mode]);
   const line = useRef(1);
   const anchors = useRef<{ line: number; element: HTMLElement }[]>([]);
   const [ratio, setRatio] = useState(50);
@@ -175,6 +181,12 @@ export function MdWorkspace(props: Props) {
       commit({ original: text, text: normalizeLf(text), cleanText: normalizeLf(text), base, origin: "source", noticed: current.noticed, conflict: false });
     }
   }, [id, text, base, commit]);
+  useEffect(() => {
+    const update = props.onOutlineChange;
+    if (!update) return;
+    const timer = setTimeout(() => update(value), 160);
+    return () => clearTimeout(timer);
+  }, [value, props.onOutlineChange]);
   useEffect(() => { props.onDirtyChange?.(dirty || !!draft?.conflict); }, [dirty, draft?.conflict, props.onDirtyChange]);
 
   const change = (next: string, origin: MdDraft["origin"]) => {
@@ -270,7 +282,7 @@ export function MdWorkspace(props: Props) {
       const difference = Math.abs(anchor.line - top);
       if (difference < distance) { closest = anchor.element; distance = difference; }
     }
-    if (closest) box.scrollTop += closest.getBoundingClientRect().top - box.getBoundingClientRect().top - 8;
+    if (closest) scrollToAnchor(box, closest);
   }, [scroller]);
   useEffect(() => {
     if (mode !== "split") return;
@@ -287,12 +299,16 @@ export function MdWorkspace(props: Props) {
   };
   // モードを替えて着いた位置。動かさずに次のモードへ替えたら、測り直さずこれを渡す（短い画面では、測ると別の行になる）。
   const settled = useRef<number | null>(null);
-  const reveal = (to: number, hit?: { column: number; match: string }) => {
+  const reveal = (to: number, hit?: { column: number; match: string }, target?: OutlineTarget) => {
     settled.current = to;
     line.current = Math.floor(to);
-    if (mode === "rich") rich.current?.whenReady(() => rich.current?.reveal(to));
-    else if (mode === "source" || mode === "split") sourceEditor.current?.reveal(to, hit);
-    else if (scroller.current) showLine(scroller.current, () => markedSpans(scroller.current!, blockLines(value)), to);
+    if (mode === "rich") rich.current?.whenReady(() => rich.current?.reveal(to, target));
+    else if (mode === "source" || mode === "split") sourceEditor.current?.reveal(to, hit, !!target);
+    else if (scroller.current) {
+      const item = scroller.current.querySelector<HTMLElement>(`tr[data-line="${to}"], li[data-line="${to}"]`);
+      if (item?.getClientRects().length) scrollToAnchor(scroller.current, item);
+      else showLine(scroller.current, () => markedSpans(scroller.current!, blockLines(value)), to);
+    }
   };
   const kept = useRef<number | null>(null);
   useLayoutEffect(() => { if (kept.current !== null) reveal(kept.current); kept.current = null; if (refocus.current) { refocus.current = false; focusBody(); } }, [mode, overlay]);
@@ -325,7 +341,7 @@ export function MdWorkspace(props: Props) {
     } catch { host.notify("変換結果をコピーできませんでした"); }
   };
   const openConvert = () => { currentText(); setConverting(true); };
-  useImperativeHandle(props.ref, () => ({ copyAs: (format) => void copyAs(format), openConvert, openFind, save: () => void save(), switchTo, position: () => settled.current ?? position() ?? 1, reveal,
+  useImperativeHandle(props.ref, () => ({ flush: () => rich.current?.flush(), copyAs: (format) => void copyAs(format), openConvert, openFind, save: () => void save(), switchTo, position: () => settled.current ?? position() ?? 1, reveal,
     whenReady: (run) => { if (mode === "rich") rich.current?.whenReady(run); else run(); } }));
   const saveGroup = editable && <div className="mdk-bar-group" role="group" aria-label="保存と下書き">
     {message && <span role="status">{message}</span>}

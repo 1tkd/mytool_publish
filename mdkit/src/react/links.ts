@@ -1,5 +1,26 @@
 import type { MdHost } from "../host.ts";
 import { classifyUrl } from "../core/url.ts";
+import type { MenuItem } from "./ContextMenu.tsx";
+
+export function documentActions(host: MdHost, element: EventTarget | null): MenuItem[] {
+  const href = element instanceof Element ? element.closest<HTMLElement>("[data-mdk-href]")?.dataset.mdkHref : null;
+  const items: MenuItem[] = [];
+  if (href) {
+    const link = classifyUrl(href);
+    if (link.type === "web") {
+      items.push({ label: "ブラウザーで開く", title: link.url, run: () => followLink(href, host, () => false) });
+    } else if (host.openLinkedWindow && (link.type === "relative" || link.type === "fragment")) {
+      items.push({ label: "別のウィンドウで開く", title: destinationOf(href), run: () => {
+        void host.openLinkedWindow?.(link.type === "relative" ? link.path : null, link.hash)
+          .catch(() => host.notify("リンク先の文書を開けませんでした", href));
+      } });
+    }
+  }
+  if (host.revealDocument) items.push({ label: "エクスプローラーで表示", run: () => {
+    void host.revealDocument?.().catch(() => host.notify("ファイルの場所を表示できませんでした"));
+  } });
+  return items;
+}
 
 /** 押す前に見せる行き先（リンクの文字と行き先が違う文書への用心）。 */
 export function destinationOf(href: string): string {

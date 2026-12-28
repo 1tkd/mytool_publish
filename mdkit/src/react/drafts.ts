@@ -17,6 +17,11 @@ const drafts = new Map<string, MdDraft>();
 export function getDraft(id: string): MdDraft | undefined { return drafts.get(id); }
 export function setDraft(id: string, draft: MdDraft): void { drafts.set(id, { ...draft }); }
 export function clearDraft(id: string): void { drafts.delete(id); }
+export function pendingDrafts(current: string) {
+  // 表示中の文書は最後に処理する。途中で中止しても、編集画面と保存状態が食い違わないようにする。
+  const entries = Array.from(drafts.entries());
+  return entries.sort(([a], [b]) => Number(a === current) - Number(b === current));
+}
 export function draftCount(): number { return drafts.size; }
 export function hasDraftIgnoringCase(id: string): boolean {
   for (const key of drafts.keys()) if (key.toLowerCase() === id.toLowerCase()) return true;

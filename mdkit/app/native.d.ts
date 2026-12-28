@@ -1,5 +1,6 @@
 export interface MdkitNative {
   openFileDialog(): Promise<string | null>;
+  saveCopy(path: string, bytes: Uint8Array): Promise<boolean>;
   openFolderDialog(): Promise<string | null>;
   listDir(path: string): Promise<{ name: string; kind: "file" | "folder" }[]>;
   readFile(path: string): Promise<Uint8Array>;
@@ -15,10 +16,11 @@ export interface MdkitNative {
   /** 開いているファイルを見張る。窓ごとに 1 つ。null でやめる。 */
   watchFile(path: string | null): Promise<void>;
   onFileChanged(cb: (path: string) => void): () => void;
-  openWindow(path: string | null): Promise<void>;
+  openWindow(path: string | null, hash?: string | null): Promise<void>;
   revealFile(path: string): Promise<void>;
   trashFile(path: string): Promise<"cancel" | "busy" | "trashed">;
-  initialFile(): Promise<string | null>;
+  rememberLocation(folder: string, file: string | null): Promise<void>;
+  initialFile(): Promise<string | { file: string; hash: string } | { folder: string; file: string | null } | null>;
   onOpenFile(cb: (path: string) => void): () => void;
   /** null は文書を替えたときに画像の許可を捨てる。URL は主プロセスが発行する。 */
   allowImage(path: string | null): Promise<string>;

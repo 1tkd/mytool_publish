@@ -4,6 +4,7 @@ const { watchFile, unwatchFile } = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const files = require('./files.cjs');
+const { lastWindow } = require('./lastWindow.cjs');
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'mdkit', privileges: { standard: true, secure: true, supportFetchAPI: true } },
@@ -13,7 +14,8 @@ protocol.registerSchemesAsPrivileged([
 const windows = [];
 const images = new Map();
 const mime = { '.html': 'text/html;charset=utf-8', '.js': 'text/javascript;charset=utf-8', '.css': 'text/css;charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.bmp': 'image/bmp', '.avif': 'image/avif', '.woff2': 'font/woff2' };
-function argumentFile(argv) { return argv.find((arg) => typeof arg === 'string' && path.isAbsolute(arg) && /\.(?:md|markdown|textile|diff|patch)$/i.test(arg)) ?? null; }
+function argumentFile(argv) { return argv.find((arg) => typeof arg === 'string' && path.isAbsolute(arg) && /\.(?:md|markdown|txt|textile|diff|patch)$/i.test(arg)) ?? null; }
+let locations;
 function response404() { return new Response('', { status: 404 }); }
 async function documentStat(file) {
   if (argumentFile([file]) !== file) throw new Error('文書を指定してください');
@@ -31,7 +33,7 @@ function handlers() {
     try { return await run(own, ...args); }
     catch { throw new Error('操作できませんでした。名前・権限・ファイルの状態を確認してください'); }
   });
-  on('open-file', async ({ win }) => { const result = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: '文書', extensions: ['md', 'markdown', 'textile', 'diff', 'patch'] }] }); return result.canceled ? null : result.filePaths[0]; });
+  on('open-file', async ({ win }) => { const result = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: '文書', extensions: ['md', 'markdown', 'txt', 'textile', 'diff', 'patch'] }] }); return result.canceled ? null : result.filePaths[0]; });
   on('open-folder', async ({ win }) => { const result = await dialog.showOpenDialog(win, { properties: ['openDirectory'] }); return result.canceled ? null : result.filePaths[0]; });
   on('list', async (_own, folder) => (await fs.readdir(files.absolute(folder), { withFileTypes: true })).filter((entry) => entry.isFile() || entry.isDirectory()).map((entry) => ({ name: entry.name, kind: entry.isDirectory() ? 'folder' : 'file' })));
   on('read', (_own, file) => files.readFile(file));
@@ -39,7 +41,7 @@ function handlers() {
   on('create', (_own, ...args) => files.createFile(...args));
   on('reveal-file', async (_own, value) => {
     const file = files.absolute(value);
-    await documentStat(file);
+    if (!(await fs.lstat(file)).isDirectory()) await documentStat(file);
     shell.showItemInFolder(file);
   });
   on('trash-file', async (own, value) => {
@@ -57,10 +59,25 @@ function handlers() {
     await shell.trashItem(file);
     return 'trashed';
   });
+  on('remember-location', (own, folder, file) => {
+    if (own.sub) return;
+    own.location = locations.location(folder, file);
+    locations.save(own.location);
+  });
   on('watch', (own, file) => watch(own, file));
-  on('open-window', async (own, file) => {
+  on('save-copy', async ({ win }, original, bytes) => {
+    const file = files.absolute(original);
+    const ext = path.extname(file);
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      title: '別名保存（新しいファイル）', defaultPath: path.join(path.dirname(file), path.basename(file, ext) + ' - コピー' + ext),
+    });
+    if (canceled || !filePath) return false;
+    await files.createFile(path.dirname(filePath), path.basename(filePath), bytes);
+    return true;
+  });
+  on('open-window', async (own, file, hash) => {
     if (file !== null && argumentFile([file]) !== file) throw new Error('文書だけを開けます');
-    await createWindow(file, own.win);
+    await createWindow(file && typeof hash === 'string' && hash ? { file, hash } : file, { from: own.win, sub: true });
   });
   on('initial', (own) => { const result = own.initial; own.initial = null; return result; });
   on('theme', (_own, source) => { if (['system', 'light', 'dark'].includes(source)) nativeTheme.themeSource = source; });
@@ -98,10 +115,11 @@ function placeOf(from) {
   const next = { x: x + 32, y: y + 32, width, height };
   return next.x + width > area.x + area.width || next.y + height > area.y + area.height ? { ...next, x: area.x, y: area.y } : next;
 }
-async function createWindow(file = null, from = null) {
+// 位置をずらすための from と、保存対象を区別する sub は独立。exe の再起動もメインになる。
+async function createWindow(file = null, { from = null, sub = false } = {}) {
   const win = new BrowserWindow({ ...placeOf(from), minWidth: 780, minHeight: 480, title: 'mdkit',
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, devTools: !app.isPackaged } });
-  const own = { win, initial: file, generation: 0, watching: null };
+  const own = { win, sub, initial: file ?? locations.read(), location: null, generation: 0, watching: null };
   windows.push(own);
   win.on('focus', () => { windows.push(...windows.splice(windows.indexOf(own), 1)); });
   // 画面が自分のメニューバーを持つ。Electron の物は、キー（F11・コピーなど）のために残して隠す。
@@ -109,11 +127,6 @@ async function createWindow(file = null, from = null) {
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-attach-webview', (event) => event.preventDefault());
-  win.webContents.on('will-prevent-unload', (event) => {
-    const choice = dialog.showMessageBoxSync(win, { type: 'question', title: '未保存の変更',
-      message: '未保存の変更があります。変更を捨てて閉じますか。', buttons: ['戻る', '変更を捨てて閉じる'], defaultId: 0, cancelId: 0 });
-    if (choice === 1) event.preventDefault();
-  });
   // 直接編集は画面が自分のメニューを出す。それ以外（ソース・入力欄・表示の選択）には、Electron が出さない基本のメニューを出す。
   win.webContents.on('context-menu', (_event, params) => {
     const items = [];
@@ -121,9 +134,15 @@ async function createWindow(file = null, from = null) {
     if (params.selectionText) items.push({ label: 'コピー', role: 'copy' });
     if (params.isEditable) items.push({ label: '貼り付け', role: 'paste' });
     if (params.isEditable || params.selectionText) items.push({ label: 'すべて選択', role: 'selectAll' });
+    const current = own.watching?.file;
+    if (params.isEditable && current) items.push({ type: 'separator' }, { label: 'エクスプローラーで表示', click: () => shell.showItemInFolder(current) });
     if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
   });
-  win.on('closed', () => { watch(own, null); dropImages(own); windows.splice(windows.indexOf(own), 1); });
+  win.on('closed', () => {
+    // 閉じるのをキャンセルした窓は優先しない。サブには location がない。
+    try { locations.save(own.location); } catch { console.warn('前回開いた場所を記録できませんでした'); }
+    watch(own, null); dropImages(own); windows.splice(windows.indexOf(own), 1);
+  });
   // ズームは画面が倍率を覚えて変える（Ctrl+ホイール・Ctrl +/-/0）。ここの role に任せると、設定画面の値とずれる。
   const view = [{ role: 'togglefullscreen' }];
   if (!app.isPackaged) view.push({ role: 'toggleDevTools' });
@@ -132,11 +151,12 @@ async function createWindow(file = null, from = null) {
 }
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
+  locations = lastWindow(app.getPath('userData'), (file) => !!argumentFile([file]));
   app.on('second-instance', (_event, argv) => {
     const file = argumentFile(argv);
     const own = windows.at(-1);
     // ファイルは最後に使った窓で開く。ファイルなしでもう 1 度起動したら、新しい窓を出す。
-    if (!own || !file) { if (app.isReady()) void createWindow(file, own?.win); return; }
+    if (!own || !file) { if (app.isReady()) void createWindow(file, { from: own?.win }); return; }
     if (own.win.webContents.isLoading()) own.initial = file; else own.win.webContents.send('mdkit:open', file);
     if (own.win.isMinimized()) own.win.restore();
     own.win.focus();

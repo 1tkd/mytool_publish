@@ -30,7 +30,8 @@ import { addComment, commentLines, commentModeOf, editComment, removeComment, ty
 import { CommentLayer, type CommentLayerHandle } from "./CommentLayer.tsx";
 import { readPref, writePref } from "./prefs.ts";
 import { ContextMenu, type MenuItem, type MenuState } from "./ContextMenu.tsx";
-import { blockLines, orderedSpans, readTop, showLine } from "./position.ts";
+import { scrollToAnchor } from "./tableHeader.ts";
+import { blockLines, orderedSpans, readTop, showLine, type OutlineTarget } from "./position.ts";
 import { commentPositions, richViews } from "./richViews.tsx";
 import { richHeadings } from "./richHeadings.ts";
 import { refreshChanges, richChanges } from "./richChanges.ts";
@@ -45,14 +46,15 @@ import { cellText, cellsOf, clearCells, clipboardOf, headerCells, insertTable, p
 import { copyCells, insertAfterTable, pasteAs, pastedOf, pasteTable, textAs, type Pasted, type PasteMode } from "./richPaste.ts";
 import { styleOfKey, stylesOf, toggleStyle, type StyleName } from "./textStyles.ts";
 import { FilterPanel } from "./FilterPanel.tsx";
-import { ColumnDialog, CopyDialog, PasteDialog, type CopyRange } from "./TableDialogs.tsx";
+import { documentActions } from "./links.ts";
+import { TableSizeDialog, ColumnDialog, CopyDialog, PasteDialog, type CopyRange } from "./TableDialogs.tsx";
 import { columnValues, compareValues, type TableFilters } from "../core/tableFilter.ts";
 import { columnName, formatExtension, withColors, withRule } from "../core/tableExtension.ts";
 import { writeGrid, transpose, type CopyOptions, type Grid } from "../core/tableText.ts";
 import { copyText } from "./clipboard.ts";
 import "./mdkit.css";
 
-export interface RichEditorHandle { flush(): void; whenReady(run: () => void): void; top(): number | null; reveal(line: number): void; focus(): void; finder: Finder }
+export interface RichEditorHandle { flush(): void; whenReady(run: () => void): void; top(): number | null; reveal(line: number, target?: OutlineTarget): void; focus(): void; finder: Finder }
 interface Props {
   value: string;
   /** これと比べた変更を重ねて見せる。 */
@@ -116,6 +118,7 @@ export function RichEditor(props: Props) {
   const [filterAt, setFilterAt] = useState<{ anchor: DOMRect; pos: number; col: number } | null>(null);
   const [columnAt, setColumnAt] = useState<{ pos: number; col: number } | null>(null);
   const [copyAt, setCopyAt] = useState<{ value: CopyRange; label: string; grid: Grid }[] | null>(null);
+  const [sizing, setSizing] = useState(false);
   const [pasting, setPasting] = useState<{ inTable: boolean } | null>(null);
   // 画面からクリップボードを読めない殻では、貼り付けを頼んだ後に届く出来事で形式を効かせる。
   const pasteMode = useRef<PasteMode | null>(null);
@@ -146,7 +149,16 @@ export function RichEditor(props: Props) {
     finder: richFinder(() => editor.current?.ctx.get(editorViewCtx) ?? null),
     whenReady: (run) => { if (editor.current) run(); else waiting.current.push(run); },
     top: () => editor.current && scroller.current ? readTop(scroller.current, spans) : null,
-    reveal: (line) => { if (editor.current && scroller.current) showLine(scroller.current, spans, line); },
+    reveal: (line, target) => {
+      const box = scroller.current;
+      if (!editor.current || !box) return;
+      if (target) {
+        const selector = target.kind === "item" ? ".mdk-prose li" : ".mdk-prose .mdk-table > table > tr";
+        const item = box.querySelectorAll<HTMLElement>(selector)[target.index];
+        if (item?.getClientRects().length) { scrollToAnchor(box, item); return; }
+      }
+      showLine(box, spans, line);
+    },
   }), []);
 
   useEffect(() => {
@@ -399,6 +411,7 @@ export function RichEditor(props: Props) {
       { label: "画像を挿入…", icon: Image, run: () => openForm("image") },
       ...(cell ? [] : [
         { label: "表を挿入（3×3）", icon: Table2, run: () => command(insertTableCommand, { row: 3, col: 3 }) },
+        { label: "行数と列数を指定して挿入…", icon: Table2, run: () => setSizing(true) },
         { label: "箇条書き", icon: List, run: () => command(toggleBulletListCommand) },
         { label: "番号付きリスト", icon: ListOrdered, run: () => command(toggleOrderedListCommand) },
         { label: "タスクリスト", icon: ListTodo, run: () => command(toggleTaskListCommand) },
@@ -414,7 +427,7 @@ export function RichEditor(props: Props) {
       ...(inCode ? [{ label: "コードブロックを解除（ただの文字にする）", icon: SquareCode, run: code }] : []),
       { label: "コメントを追加", icon: MessageSquarePlus, hint: "Ctrl+Alt+M", run: comment },
     ];
-    const sections = [{ title: "編集", items: clip }, { title: "列", items: columns }, { title: "コメント", items: notes }, { title: "文字の装飾", items: decorate }, { title: "表", items: tables }, { title: "挿入", items: blocks }];
+    const sections = [{ title: "文書", items: documentActions(props.host, event.target) }, { title: "編集", items: clip }, { title: "列", items: columns }, { title: "コメント", items: notes }, { title: "文字の装飾", items: decorate }, { title: "表", items: tables }, { title: "挿入", items: blocks }];
     if (sections.some((section) => section.items.length)) setMenu({ x: at.left, y: at.top, sections });
   };
   /** 開いている間に表が変わっても、今の表の中身で描く。 */
@@ -423,6 +436,8 @@ export function RichEditor(props: Props) {
     if (!view) return null;
     // 画面（dialog）が開いている間は本文に戻せないので、閉じてから戻す。
     const back = () => { setTimeout(() => editor.current?.action((ctx) => ctx.get(editorViewCtx).focus())); };
+    if (sizing) return <TableSizeDialog onClose={() => { setSizing(false); back(); }}
+      onInsert={(row, col) => { setSizing(false); command(insertTableCommand, { row, col }); back(); }} />;
     if (filterAt) {
       const info = infoAt(view.state, filterAt.pos), { col } = filterAt;
       if (!info) return null;
@@ -478,7 +493,10 @@ export function RichEditor(props: Props) {
         {button("引用", QuoteIcon, () => command(toggleBlockquoteCommand))}
       </div>
       <div className="mdk-tools" role="group" aria-label="挿入">
-        <span className="mdk-not-in-cell">{button("表を挿入（3×3）", Table2, () => command(insertTableCommand, { row: 3, col: 3 }))}</span>
+        <span className="mdk-not-in-cell" onContextMenu={(e) => {
+          e.preventDefault(); e.stopPropagation();
+          if (ready && !props.readOnly && !inTable) setSizing(true);
+        }}>{button("表を挿入（3×3）・右クリックで行数と列数を指定", Table2, () => command(insertTableCommand, { row: 3, col: 3 }))}</span>
         {button("画像", Image, () => { setForm(form === "image" ? null : "image"); setUrl(""); setAlt(""); })}
         <span className="mdk-not-in-cell">{button("Mermaid", Workflow, mermaid)}</span>
         <span className="mdk-not-in-cell">{button("横線", Minus, () => command(insertHrCommand))}</span>
